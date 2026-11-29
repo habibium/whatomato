@@ -26,7 +26,7 @@ use crate::{
     state::AppState,
     whatsapp::{
         inbox::Kind,
-        media::{FILE_MAX, FileKind, FileNote, OutgoingFile, seal_file},
+        media::{FILE_MAX, FileGone, FileKind, FileNote, OutgoingFile, seal_file},
         supervisor::{CommandError, Download},
     },
 };
@@ -183,16 +183,7 @@ async fn run_get_attachment(
         .handle(caller.user_id())
         .download(download)
         .await
-        .map_err(|error| match error {
-            CommandError::Failed(error) => {
-                OpError::Unavailable(format!("The file couldn't be opened: {error:#}."))
-            }
-            CommandError::NotConnected | CommandError::Refused | CommandError::Gone => {
-                OpError::WhatsAppNotReady(
-                    "WhatsApp isn't connected right now, so the file can't be fetched.",
-                )
-            }
-        })?;
+        .map_err(unopened)?;
     Ok(Attachment {
         kind: body.kind,
         // A voice note's type carries its codec, as in "audio/ogg; codecs=opus"
@@ -207,6 +198,30 @@ async fn run_get_attachment(
         sent_at: message.sent_at,
         data,
     })
+}
+
+/// What an agent is told when WhatsApp couldn't hand a file over
+fn unopened(error: CommandError) -> OpError {
+    match error {
+        CommandError::Failed(error) => match error.downcast_ref::<FileGone>() {
+            Some(FileGone::NotOnPhone | FileGone::Rekeyed) => OpError::Unavailable(
+                "This file is too old to open: WhatsApp no longer keeps it, and the owner's \
+                 phone couldn't hand back a copy Whatomato can open. Pictures and files \
+                 usually open for about a month after they're sent."
+                    .to_owned(),
+            ),
+            Some(FileGone::NoAnswer(why)) => OpError::Unavailable(format!(
+                "WhatsApp no longer keeps this file, and the owner's phone didn't answer when \
+                 asked for it again ({why}). It may open once the phone is online."
+            )),
+            None => OpError::Unavailable(format!("The file couldn't be opened: {error:#}.")),
+        },
+        CommandError::NotConnected | CommandError::Refused | CommandError::Gone => {
+            OpError::WhatsAppNotReady(
+                "WhatsApp isn't connected right now, so the file can't be fetched.",
+            )
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -348,7 +363,34 @@ pub async fn hold(
 
 #[cfg(test)]
 mod tests {
-    use super::type_of_name;
+    use super::{CommandError, FileGone, OpError, type_of_name, unopened};
+
+    fn told(error: CommandError) -> String {
+        match unopened(error) {
+            OpError::Unavailable(message) => message,
+            other => panic!("expected unavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_file_too_old_to_open_is_said_plainly() {
+        for gone in [FileGone::NotOnPhone, FileGone::Rekeyed] {
+            let message = told(CommandError::Failed(gone.into()));
+            assert!(
+                message.starts_with("This file is too old to open"),
+                "{message}"
+            );
+            assert!(!message.contains("MAC"));
+        }
+        let offline = told(CommandError::Failed(
+            FileGone::NoAnswer("media retry Notification timed out".to_owned()).into(),
+        ));
+        assert!(offline.contains("once the phone is online"), "{offline}");
+        let other = told(CommandError::Failed(anyhow::anyhow!(
+            "the file is larger than 16 MB"
+        )));
+        assert!(other.contains("larger than 16 MB"), "{other}");
+    }
 
     #[test]
     fn a_name_suggests_its_type() {

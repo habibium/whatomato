@@ -66,6 +66,8 @@ With **It may open pictures and files** on, a connection can open the picture, v
 
 Whatomato doesn't store the file. It keeps only what WhatsApp needs to hand it over again, sealed with the message, and fetches the file when the agent asks. So WhatsApp has to be connected, and a file WhatsApp has dropped is asked of your phone again. Messages kept before this feature have no such details, so their files can't be opened. Files are opened up to 16 MB.
 
+WhatsApp keeps a file for about a month after it's sent. After that, a file opens only if your phone still has it and sends back a copy that opens. In my tests, files older than that mostly didn't: the phone no longer had pictures other people sent, and sent back files I'd sent under a new key it doesn't share. The agent is then told the file is too old to open.
+
 ## Replying to a message
 
 An agent that read a message can answer it, yours or anyone else's, and the reply quotes it on WhatsApp. A reply follows the chat's sending rule like any other message, so with "Ask me first" it waits for you.

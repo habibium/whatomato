@@ -21,13 +21,14 @@ use whatsapp_rust::{
     CacheConfig, DeregistrationSkipReason, MediaRetryResult, MediaReuploadRequest, MessageId,
     MessageRef, MsgSecretPolicy, PresencePolicy, SendError, SendOptions, SendRequest, Server,
     UploadOptions,
-    download::DownloadLimits,
+    download::{ClientDownloadError, DownloadLimits},
     http::{HttpClient, UreqHttpClient},
     pair_code::PairCodeOptions,
     prelude::{
         Bot, BotHandle, Client, DeregistrationOutcome, Event as LibraryEvent, EventKind, Jid, wa,
     },
     wacore::{
+        download::MediaDecryptionError,
         proto_helpers::{MessageBuilderExt, build_quote_context_with_info},
         store::{DevicePropsOverride, device::default_history_sync_config},
         types::message::AddressingMode,
@@ -38,7 +39,7 @@ use super::{
     alerts,
     contacts::{self, Changes, Feed},
     inbox::{Body, History, Inbox, Kind},
-    media::{FILE_MAX, FileKind, MediaRef, OutgoingFile, file_message},
+    media::{FILE_MAX, FileGone, FileKind, MediaRef, OutgoingFile, file_message},
     pictures::{Image, Pictures},
     status::{self, Alert, Code, Effect, Event, Method, Refused, Status, StopReason},
     store::PgStore,
@@ -1273,11 +1274,12 @@ async fn fetch_media(client: &Client, download: Download) -> anyhow::Result<Vec<
         .media
         .downloadable(download.kind)
         .map_err(|problem| anyhow!(problem))?;
-    let failure = match client.download(&*first, limits).await {
+    match client.download(&*first, limits).await {
         Ok(bytes) => return Ok(bytes),
-        Err(failure) => failure,
-    };
-    // WhatsApp drops files after a while; the phone still has them and can upload them again
+        // A 403, 404 or 410: WhatsApp dropped the file, and the phone may upload it again
+        Err(ClientDownloadError::ReferenceRejected(_)) => {}
+        Err(failure) => return Err(failure.into()),
+    }
     let key = download.media.key().context("the file's key is damaged")?;
     let target = MessageRef::new(
         &download.chat,
@@ -1289,22 +1291,32 @@ async fn fetch_media(client: &Client, download: Download) -> anyhow::Result<Vec<
         target,
         media_key: &key,
     };
-    match client.media_reupload().request(&request).await {
-        Ok(MediaRetryResult::Success { direct_path }) => {
-            let mut media = download.media;
-            media.direct_path = direct_path;
-            let again = media
-                .downloadable(download.kind)
-                .map_err(|problem| anyhow!(problem))?;
-            Ok(client.download(&*again, limits).await?)
+    let direct_path = match client.media_reupload().request(&request).await {
+        Ok(MediaRetryResult::Success { direct_path }) => direct_path,
+        Ok(_) => return Err(FileGone::NotOnPhone.into()),
+        Err(error) => return Err(FileGone::NoAnswer(error.to_string()).into()),
+    };
+    let mut media = download.media;
+    media.direct_path = direct_path;
+    let again = media
+        .downloadable(download.kind)
+        .map_err(|problem| anyhow!(problem))?;
+    client.download(&*again, limits).await.map_err(|failure| {
+        if fails_validation(&failure) {
+            FileGone::Rekeyed.into()
+        } else {
+            anyhow::Error::from(failure)
         }
-        Ok(_) => Err(anyhow!(
-            "neither WhatsApp nor the phone has the file any more ({failure})"
-        )),
-        Err(error) => Err(anyhow!(
-            "WhatsApp no longer has the file, and the phone couldn't send it again: {error}"
-        )),
-    }
+    })
+}
+
+/// Whether the bytes came but didn't open with the key held, as when the phone re-encrypted them
+fn fails_validation(failure: &ClientDownloadError) -> bool {
+    std::iter::successors(
+        Some(failure as &(dyn std::error::Error + 'static)),
+        |error| error.source(),
+    )
+    .any(<dyn std::error::Error>::is::<MediaDecryptionError>)
 }
 
 /// A text WhatsApp took, as it went out
@@ -1548,6 +1560,16 @@ fn translate(event: &LibraryEvent) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_that_doesnt_open_is_told_apart_from_an_unreachable_host() {
+        let rekeyed = ClientDownloadError::HostsUnreachable(anyhow::Error::new(
+            MediaDecryptionError::InvalidMac,
+        ));
+        assert!(fails_validation(&rekeyed));
+        let offline = ClientDownloadError::HostsUnreachable(anyhow!("connection reset"));
+        assert!(!fails_validation(&offline));
+    }
 
     #[test]
     fn an_exact_send_refuses_another_number_for_the_same_person() {

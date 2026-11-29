@@ -86,6 +86,7 @@ No permission lifts these.
 | Activity log | Kept for 90 days |
 | Messages kept for [reading](/agents/reading-chats/) | 7 days, or as long as you keep [message history](/agents/reading-chats/#keep-message-history): up to 3,650 days, or everything |
 | A picture or file an agent opens or sends | 16 MB |
+| How old a file an agent opens can be | About a month, while WhatsApp keeps it. Older ones only open if your phone sends back a copy that opens. |
 | How far back a connection may read | 1 to 3,650 days, or 1 to 120 months, or everything kept |
 | Messages one search opens | 5,000 holding the query's terms, or the latest 3,000 for a two-letter query |
 

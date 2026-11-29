@@ -312,7 +312,7 @@ A connection that may read a chat gets three more tools: `list_chats` for the ch
 
 What Whatomato keeps is chosen on the WhatsApp page under Message history. By default it keeps the last 7 days of the chats an agent may read, from when it was allowed. It can instead keep every chat for 30 days, 3 months, a year or everything, including the history your phone sends while linking. Message text is sealed with the encryption key, and search works on keyed hashes of it, so the text is never stored in the clear.
 
-With "It may open pictures and files" on, an agent can open the picture or file of a message it may read with `get_attachment`; Whatomato fetches it from WhatsApp when asked and doesn't store it. With "It may send pictures and files" on, it can send one, up to 16 MB, under the same rules as its messages.
+With "It may open pictures and files" on, an agent can open the picture or file of a message it may read with `get_attachment`; Whatomato fetches it from WhatsApp when asked and doesn't store it. WhatsApp keeps a file for about a month; an older one opens only if the phone sends back a copy that opens, which it mostly doesn't. With "It may send pictures and files" on, it can send one, up to 16 MB, under the same rules as its messages.
 
 An agent that read a message can answer it, yours or anyone else's: `send_message` takes that message's id as `reply_to`, and the reply quotes it on WhatsApp. A reply follows the chat's sending rule like any other message, so with "ask me first" it waits for you.
 

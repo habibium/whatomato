@@ -239,7 +239,7 @@ Opens the picture, video, voice note, sticker or file one message carries, in a 
 
 The answer starts with a line of JSON saying what it is (`kind`, `mime_type`, `file_name`, `caption`, `size`, `sent_at`). Then comes the file: a picture as an image, audio as audio, text as text, and anything else as an embedded file of its type. Up to 16 MB.
 
-Whatomato doesn't keep files. It fetches this one from WhatsApp when asked, so WhatsApp has to be connected. When WhatsApp no longer has it, the owner's phone is asked to send it again.
+Whatomato doesn't keep files. It fetches this one from WhatsApp when asked, so WhatsApp has to be connected. When WhatsApp no longer has it, the owner's phone is asked to send it again. A file older than about a month often can't be opened that way, and the answer then says it's too old to open.
 
 ### search_messages
 

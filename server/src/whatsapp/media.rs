@@ -116,6 +116,20 @@ impl MediaRef {
 
 pub use whatsapp_rust::wacore::download::Downloadable;
 
+/// WhatsApp dropped a file and the phone couldn't hand back a copy that opens
+#[derive(Debug, thiserror::Error)]
+pub enum FileGone {
+    /// The phone no longer has it
+    #[error("the phone no longer has the file")]
+    NotOnPhone,
+    /// The phone sent a copy under a key it doesn't share: it does this for older files
+    #[error("the phone sent a copy that doesn't open")]
+    Rekeyed,
+    /// The phone didn't answer, as when it's offline
+    #[error("the phone didn't answer: {0}")]
+    NoAnswer(String),
+}
+
 /// What a file an agent sends goes out as
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
