@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.0] - 2026-11-29
+
+### Features
+
+- The side navigation links to the documentation (7556885)
+- A passkey can stand in for the password wherever it's asked for again (769bf71)
+
+### Bug Fixes
+
+- An agent can open a picture or file it sent (85f868a)
+- A file too old to open says so, and the phone is asked for it only when WhatsApp dropped it (a00e633)
+
+### Documentation
+
+- The README links to the documentation site (e8d094f)
+
+### Maintenance
+
+- Format the passkey re-check with nightly rustfmt, as CI does (0b9f674)
 ## [0.5.1] - 2026-11-26
 
 ### Features
