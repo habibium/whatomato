@@ -69,7 +69,7 @@ No permission lifts these.
 | Limit | Value |
 | --- | --- |
 | Connections for each account | 20 |
-| Messages a connection sends in 24 hours | 200, counting requests still waiting for approval |
+| Messages and reactions a connection sends in 24 hours | 200, counting requests still waiting for approval |
 | Requests waiting for approval | 20 for each connection |
 | Scheduled messages a connection holds | 50 |
 | Shortest gap between an agent schedule's runs | 1 hour |

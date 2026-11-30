@@ -314,7 +314,7 @@ What Whatomato keeps is chosen on the WhatsApp page under Message history. By de
 
 With "It may open pictures and files" on, an agent can open the picture or file of a message it may read with `get_attachment`; Whatomato fetches it from WhatsApp when asked and doesn't store it. WhatsApp keeps a file for about a month; an older one opens only if the phone sends back a copy that opens, which it mostly doesn't. With "It may send pictures and files" on, it can send one, up to 16 MB, under the same rules as its messages.
 
-An agent that read a message can answer it, yours or anyone else's: `send_message` takes that message's id as `reply_to`, and the reply quotes it on WhatsApp. A reply follows the chat's sending rule like any other message, so with "ask me first" it waits for you.
+An agent that read a message can answer it, yours or anyone else's: `send_message` takes that message's id as `reply_to`, and the reply quotes it on WhatsApp. A reply follows the chat's sending rule like any other message, so with "ask me first" it waits for you. It sees who reacted to each message, and can react as you with `react_to_message`, under the same rule.
 
 When a message tags people, the agent sees whom, by name and number, and which tags are you. In a group it can tag people too: it writes `@` and the number where the tag goes and lists the numbers in `mentions`. Their phones show their names and notify them, so a tag reaches someone who muted the group. Whatomato rewrites each tag into the form the group uses, since a group that hides its members' numbers names them by an internal id.
 

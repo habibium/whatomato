@@ -74,6 +74,12 @@ An agent that read a message can answer it, yours or anyone else's, and the repl
 
 If the quoted message is no longer kept by the time the reply goes out, the reply is sent as an ordinary message.
 
+## Reactions
+
+An agent sees who reacted to each message it reads, with which emoji, and which reaction is yours. Reactions from before a connection could read the chat come with [message history](#keep-message-history).
+
+It can react to a message too, as you. Everyone in the chat sees the reaction, and whoever wrote the message is told. A new reaction replaces yours, and an empty one takes it back. A reaction follows the chat's sending rule and counts toward its daily limit like a message, so with "Ask me first" it waits for you, showing the emoji and the message it's for.
+
 ## Tags
 
 When a message tags people, the agent sees whom, by name and number, and which tags are you.

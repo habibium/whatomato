@@ -5,7 +5,7 @@ description: When an agent has to ask first, its request waits on the Agents pag
 
 import Screenshot from '../../../components/Screenshot.astro'
 
-A request waits for you when the chat's rule says "Ask me first", or when the message is going to someone who isn't a saved contact and that setting says "Ask me first". It applies to sending a message, scheduling a new one, and changing a scheduled one. Deleting a scheduled message and switching one off never ask.
+A request waits for you when the chat's rule says "Ask me first", or when the message is going to someone who isn't a saved contact and that setting says "Ask me first". It applies to sending a message, reacting to one, scheduling a new one, and changing a scheduled one. Deleting a scheduled message and switching one off never ask.
 
 ## Answer a request
 
@@ -22,6 +22,8 @@ You can:
 - **Reject** it, so nothing happens.
 
 <Screenshot name="approval-edit" alt="A request being edited: its text is in a field, with a note that approving sends your version, and Reject, Undo edits and Approve buttons" />
+
+A reaction shows its emoji and the message it's for, as the agent saw it. It can be approved or rejected, but not edited.
 
 A request nobody answers expires after 24 hours.
 
