@@ -27,6 +27,8 @@ pub enum ApprovalKind {
     Send,
     ScheduleCreate,
     ScheduleUpdate,
+    /// A reaction to a message
+    React,
 }
 
 impl ApprovalKind {
@@ -36,6 +38,7 @@ impl ApprovalKind {
             Self::Send => "send",
             Self::ScheduleCreate => "schedule_create",
             Self::ScheduleUpdate => "schedule_update",
+            Self::React => "react",
         }
     }
 }

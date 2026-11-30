@@ -29,7 +29,7 @@ use whatsapp_rust::{
     },
     wacore::{
         download::MediaDecryptionError,
-        proto_helpers::{MessageBuilderExt, build_quote_context_with_info},
+        proto_helpers::{MessageBuilderExt, build_quote_context_with_info, build_reaction_message},
         store::{DevicePropsOverride, device::default_history_sync_config},
         types::message::AddressingMode,
     },
@@ -222,6 +222,8 @@ pub enum SendFailure {
     Unconfirmed,
     #[error("Its picture or file was no longer kept, so it wasn't sent")]
     FileGone,
+    #[error("The message it reacts to is no longer kept, so it wasn't sent")]
+    TargetGone,
     #[error("This message couldn't be sent")]
     Failed,
 }
@@ -322,7 +324,22 @@ enum Command {
         Extras,
         oneshot::Sender<Result<(), SendFailure>>,
     ),
+    React(
+        Recipient,
+        ReactTarget,
+        String,
+        oneshot::Sender<Result<(), SendFailure>>,
+    ),
     Shutdown(oneshot::Sender<()>),
+}
+
+/// The kept message a reaction is for
+#[derive(Debug)]
+pub struct ReactTarget {
+    pub message_id: String,
+    pub from_me: bool,
+    /// As WhatsApp addressed whoever wrote it, which a group needs to tell whose it is
+    pub sender_jid: String,
 }
 
 impl Handle {
@@ -408,6 +425,22 @@ impl Handle {
         extras: Extras,
     ) -> Result<(), SendFailure> {
         self.ask(|reply| Command::Send(to, body, extras, reply))
+            .await
+            .map_err(|_| SendFailure::Offline)?
+    }
+
+    /// Reacts to `target` with `emoji`, an empty one taking the owner's reaction back, and
+    /// answers once WhatsApp has acknowledged it
+    ///
+    /// # Errors
+    /// Why it didn't go out, or may not have.
+    pub async fn react(
+        &self,
+        to: Recipient,
+        target: ReactTarget,
+        emoji: String,
+    ) -> Result<(), SendFailure> {
+        self.ask(|reply| Command::React(to, target, emoji, reply))
             .await
             .map_err(|_| SendFailure::Offline)?
     }
@@ -585,6 +618,9 @@ impl Supervisor {
                 }
                 Wake::Command(Command::Send(to, body, extras, reply)) => {
                     self.send(to, body, extras, reply);
+                }
+                Wake::Command(Command::React(to, target, emoji, reply)) => {
+                    self.react(to, target, emoji, reply);
                 }
                 Wake::Command(Command::Shutdown(reply)) => {
                     self.stop_client().await;
@@ -1209,6 +1245,34 @@ impl Supervisor {
             let _ = reply.send(sent);
         });
     }
+
+    fn react(
+        &self,
+        to: Recipient,
+        target: ReactTarget,
+        emoji: String,
+        reply: oneshot::Sender<Result<(), SendFailure>>,
+    ) {
+        let Ok(client) = self.connected_client() else {
+            let failure =
+                SendFailure::for_status(&self.status.borrow()).unwrap_or(SendFailure::Offline);
+            let _ = reply.send(Err(failure));
+            return;
+        };
+        let acks = self.acks.clone();
+        let kept = self.context.inbox.clone().zip(self.account_id);
+        tokio::spawn(async move {
+            let message_id = target.message_id.clone();
+            let sent = react_and_confirm(&client, &acks, to, target, &emoji)
+                .await
+                .map(|chat| {
+                    if let Some((inbox, account_id)) = kept {
+                        inbox.reacted(account_id, &chat, &message_id, emoji);
+                    }
+                });
+            let _ = reply.send(sent);
+        });
+    }
 }
 
 /// `body` as a text message, quoting `quote` when it has one that can be addressed
@@ -1390,10 +1454,6 @@ async fn send_and_confirm(
         None => None,
     };
 
-    // Set up before sending, since the acknowledgement can beat `send`'s return
-    let id = client.generate_message_id();
-    let acknowledged = acks.expect(id.as_str());
-    let key = id.as_str().to_owned();
     let (text, mentions) = tagged(&client, &jid, body, extras.mentions).await;
     let kind = uploaded
         .as_ref()
@@ -1411,29 +1471,93 @@ async fn send_and_confirm(
         None => text_message(&jid, text.clone(), extras.quote, mentions.clone()),
     };
     let media = MediaRef::of(&message).map(Box::new);
+    let id = confirmed(&client, &acks, &jid, message).await?;
+    Ok(Sent {
+        chat: jid,
+        id,
+        text,
+        mentions,
+        kind,
+        file_name,
+        media,
+    })
+}
+
+/// Sends `message` and waits for WhatsApp to acknowledge it, giving its id
+async fn confirmed(
+    client: &Client,
+    acks: &Acks,
+    jid: &Jid,
+    message: wa::Message,
+) -> Result<String, SendFailure> {
+    // Set up before sending, since the acknowledgement can beat `send`'s return
+    let id = client.generate_message_id();
+    let acknowledged = acks.expect(id.as_str());
+    let key = id.as_str().to_owned();
     let request =
-        SendRequest::new(&jid, message).with_options(SendOptions::default().with_message_id(id));
+        SendRequest::new(jid, message).with_options(SendOptions::default().with_message_id(id));
     let outcome = timeout(SEND_LIMIT, async {
         client.send(request).await?;
         Ok::<_, SendFailure>(acknowledged.await)
     })
     .await;
     acks.forget(&key);
-
     match outcome {
-        Ok(Ok(Ok(None))) => Ok(Sent {
-            chat: jid,
-            id: key,
-            text,
-            mentions,
-            kind,
-            file_name,
-            media,
-        }),
+        Ok(Ok(Ok(None))) => Ok(key),
         Ok(Ok(Ok(Some(code)))) => Err(SendFailure::Rejected(code)),
         Ok(Err(failure)) => Err(failure),
         Ok(Ok(Err(_))) | Err(_) => Err(SendFailure::Unconfirmed),
     }
+}
+
+/// Reacts to `target` in the chat `to` names, giving that chat
+async fn react_and_confirm(
+    client: &Client,
+    acks: &Acks,
+    to: Recipient,
+    target: ReactTarget,
+    emoji: &str,
+) -> Result<Jid, SendFailure> {
+    let jid = match to {
+        Recipient::Number(number) => registered(client, number, false).await?,
+        Recipient::ExactNumber(number) => registered(client, number, true).await?,
+        Recipient::Group(id) => id.parse::<Jid>().map_err(|_| SendFailure::Failed)?,
+    };
+    let mut key = wa::MessageKey::default();
+    key.remote_jid = Some(jid.to_string());
+    key.from_me = Some(target.from_me);
+    key.id = Some(target.message_id.clone());
+    if jid.server == Server::Group {
+        let routing = timeout(REQUEST_LIMIT, client.groups().routing_info(&jid))
+            .await
+            .map_err(|_| SendFailure::Unreachable)?
+            .map_err(|_| SendFailure::Unreachable)?;
+        // A community's announcement group takes only reactions sealed with the message's own
+        // secret, which the library holds; it picks the id, so no acknowledgement is waited for
+        if routing.is_community_announce == Some(true) {
+            let id = MessageId::new(&target.message_id).map_err(|_| SendFailure::Failed)?;
+            let sender = target.sender_jid.parse::<Jid>().ok();
+            let reference = MessageRef::new(&jid, id, sender.as_ref(), target.from_me)
+                .map_err(|_| SendFailure::Failed)?;
+            timeout(SEND_LIMIT, client.send_reaction(&reference, emoji))
+                .await
+                .map_err(|_| SendFailure::Unconfirmed)??;
+            return Ok(jid);
+        }
+        // A group names whose message it is, the owner's in the form the group addresses them by
+        key.participant = if target.from_me {
+            let own = match routing.addressing_mode {
+                AddressingMode::Lid => client.lid(),
+                AddressingMode::Pn => client.pn(),
+            };
+            Some(own.ok_or(SendFailure::Failed)?.to_non_ad().to_string())
+        } else {
+            Some(target.sender_jid)
+        };
+    }
+    let message = build_reaction_message(key, emoji, Utc::now().timestamp_millis());
+    confirmed(client, acks, &jid, message).await?;
+    Ok(jid)
 }
 
 /// The address WhatsApp has for `number`. Without this check a send to a number that isn't on

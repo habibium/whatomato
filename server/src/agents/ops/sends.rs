@@ -275,6 +275,7 @@ async fn run_send(
                     body: &body,
                     reply_to: reply_to.as_deref(),
                     mentions: &mentions,
+                    react_to: None,
                 },
             )
             .await?;
@@ -374,6 +375,9 @@ pub struct DeliveryView {
     pub scheduled_message_id: Option<Uuid>,
     /// Whether this connection caused it
     pub by_this_connection: bool,
+    /// For a reaction, the id of the message it reacts to
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reacts_to: Option<String>,
 }
 
 /// Whether messages went out, newest first: those this connection caused, or with
@@ -435,6 +439,7 @@ async fn run_list_deliveries(
                 sent_at: row.sent_at,
                 scheduled_message_id: row.scheduled_message_id,
                 by_this_connection: row.connection_id == Some(caller.id()),
+                reacts_to: row.react_to,
             })
             .collect(),
         more,

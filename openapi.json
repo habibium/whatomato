@@ -5329,7 +5329,8 @@
         "enum": [
           "send",
           "schedule_create",
-          "schedule_update"
+          "schedule_update",
+          "react"
         ]
       },
       "ApprovalStatus": {
@@ -5767,7 +5768,8 @@
           "error",
           "created_at",
           "sent_at",
-          "attachment"
+          "attachment",
+          "reaction"
         ],
         "properties": {
           "attachment": {
@@ -5813,6 +5815,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "reaction": {
+            "type": "boolean",
+            "description": "Whether it's a reaction, its body being the emoji, which is empty when it took one back"
           },
           "recipient": {
             "type": "string"
@@ -6101,6 +6107,20 @@
             "$ref": "#/components/schemas/History"
           }
         }
+      },
+      "Kind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "image",
+          "video",
+          "audio",
+          "document",
+          "sticker",
+          "location",
+          "contact",
+          "poll"
+        ]
       },
       "LinkRequest": {
         "allOf": [
@@ -6587,6 +6607,50 @@
         ],
         "description": "How far back a connection may read"
       },
+      "ReactedMessage": {
+        "type": "object",
+        "required": [
+          "kind",
+          "text",
+          "sent_at",
+          "from_me",
+          "sender_name",
+          "sender_number"
+        ],
+        "properties": {
+          "from_me": {
+            "type": "boolean",
+            "description": "Whether the owner wrote it"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "sender_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who else did: the name they gave themselves, and their number"
+          },
+          "sender_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its text or caption, or else a document's file name"
+          }
+        }
+      },
       "Reauth": {
         "type": "object",
         "description": "The password, or one of the user's passkeys in its place, asked again before a change that\nwould let someone holding only a stolen session cookie keep access or lock the owner out, such\nas adding a passkey. Send one of the two.",
@@ -6702,7 +6766,8 @@
           "body",
           "timezone",
           "schedule",
-          "attachment"
+          "attachment",
+          "reacts_to"
         ],
         "properties": {
           "attachment": {
@@ -6722,6 +6787,17 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ApprovalKind"
+          },
+          "reacts_to": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReactedMessage",
+                "description": "For a reaction, the message it's for; `body` is then the emoji, empty to take the owner's\nreaction back"
+              }
+            ]
           },
           "recipient": {
             "type": "string"

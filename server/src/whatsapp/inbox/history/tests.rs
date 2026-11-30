@@ -359,3 +359,52 @@ async fn a_chunk_held_after_history_was_turned_off_is_dropped_unread(pool: PgPoo
             .is_empty()
     );
 }
+
+#[test]
+fn reads_the_reactions_a_message_comes_with_and_those_in_the_same_chunk() {
+    let now = Utc::now();
+    let mut first = entry("A1", false, None, now, Some(text("Lunch at one?")));
+    let given = |from_me: bool, participant: Option<&str>, emoji: &str, at: i64| {
+        let mut key = wa::MessageKey::default();
+        key.from_me = Some(from_me);
+        key.participant = participant.map(str::to_owned);
+        let mut reaction = wa::Reaction::default();
+        reaction.key = key.into();
+        reaction.text = Some(emoji.to_owned());
+        reaction.sender_timestamp_ms = Some(at);
+        reaction
+    };
+    let info = first.message.as_option_mut().unwrap();
+    info.reactions = vec![given(true, None, "👍", 2), given(false, None, "😂", 1)];
+    let mut key = wa::MessageKey::default();
+    key.id = Some("A1".to_owned());
+    let mut reaction = wa::message::ReactionMessage::default();
+    reaction.key = key.into();
+    reaction.text = Some("❤️".to_owned());
+    let mut later = wa::Message::default();
+    later.reaction_message = reaction.into();
+    let chunk = compressed(
+        vec![conversation(
+            &format!("{ADA}@s.whatsapp.net"),
+            None,
+            vec![first, entry("R1", false, None, now, Some(later))],
+        )],
+        10,
+    );
+
+    let parsed = parse(&chunk, None, &format!("{OWN}@s.whatsapp.net")).unwrap();
+    assert_eq!(parsed.messages.len(), 1);
+    let reactions = &parsed.messages[0].body.reactions;
+    // Ada's ❤️ in the chunk replaced her 😂; the owner's 👍 stays
+    let seen: Vec<(&str, bool, Option<&str>)> = reactions
+        .iter()
+        .map(|reaction| {
+            (
+                reaction.emoji.as_str(),
+                reaction.from_me,
+                reaction.sender_number.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(seen, [("❤️", false, Some(ADA)), ("👍", true, None)]);
+}

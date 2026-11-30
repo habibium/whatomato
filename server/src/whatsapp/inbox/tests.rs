@@ -14,8 +14,8 @@ use whatsapp_rust::{
 };
 
 use super::{
-    Body, Change, Chat, Content, Feed, History, Kind, Readers, WINDOW_DAYS, apply, content_of,
-    open_body, sweep, terms,
+    Body, Change, Chat, Content, Feed, History, Kind, Reaction, Readers, WINDOW_DAYS, apply,
+    content_of, open_body, sweep, terms,
 };
 use crate::{
     agents::{
@@ -109,6 +109,26 @@ fn protocol(
     message
 }
 
+fn reacting(target: &str, emoji: &str) -> wa::Message {
+    let mut key = wa::MessageKey::default();
+    key.id = Some(target.to_owned());
+    let mut reaction = wa::message::ReactionMessage::default();
+    reaction.key = MessageField::some(key);
+    reaction.text = Some(emoji.to_owned());
+    let mut message = wa::Message::default();
+    message.reaction_message = MessageField::some(reaction);
+    message
+}
+
+fn someone(jid: &str, emoji: &str) -> Reaction {
+    Reaction {
+        sender_jid: jid.to_owned(),
+        sender_number: None,
+        from_me: false,
+        emoji: emoji.to_owned(),
+    }
+}
+
 async fn account(pool: &PgPool) -> (Uuid, Uuid) {
     let user_id = sqlx::query_scalar!(
         "INSERT INTO users (email, password) VALUES ($1, 'unused') RETURNING id",
@@ -141,6 +161,7 @@ fn arrived(chat: Chat, id: &str, text: &str) -> Change {
             mentions: Vec::new(),
             edited: false,
             media: None,
+            reactions: Vec::new(),
         },
     }
 }
@@ -354,9 +375,6 @@ fn reads_what_a_message_holds() {
     once.image_message = MessageField::some(image);
     assert_eq!(content_of(&once), Content::Nothing);
 
-    let mut reaction = wa::Message::default();
-    reaction.reaction_message = MessageField::some(wa::message::ReactionMessage::default());
-    assert_eq!(content_of(&reaction), Content::Nothing);
     assert_eq!(content_of(&wa::Message::default()), Content::Nothing);
 
     assert_eq!(
@@ -855,4 +873,105 @@ async fn a_sender_without_a_number_gets_one_from_the_chat_or_the_address_book(po
         .unwrap();
     run(unnumbered(Chat::Group(GROUP.to_owned()), "G2")).await;
     assert_eq!(number_of("group", GROUP, "G2").await.as_deref(), Some(BOB));
+}
+
+#[test]
+fn a_reaction_names_the_message_it_is_for() {
+    let mut reaction = wa::Message::default();
+    reaction.reaction_message = MessageField::some(wa::message::ReactionMessage::default());
+    assert_eq!(content_of(&reaction), Content::Nothing);
+    assert_eq!(
+        content_of(&reacting("A1", "👍")),
+        Content::Reaction {
+            message_id: "A1".to_owned(),
+            emoji: "👍".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn each_person_keeps_one_reaction_and_an_empty_one_takes_it_back() {
+    let Change::Arrived { mut body, .. } = arrived(Chat::Number(ADA.to_owned()), "A1", "Hi") else {
+        unreachable!();
+    };
+    body.react(someone("111@lid", "👍"));
+    body.react(someone("222@lid", "😂"));
+    // A new reaction from the same person replaces theirs, and comes first
+    body.react(someone("111@lid", "❤️"));
+    let mine = Reaction {
+        sender_jid: String::new(),
+        sender_number: None,
+        from_me: true,
+        emoji: "🙏".to_owned(),
+    };
+    body.react(mine.clone());
+    let emoji: Vec<&str> = body
+        .reactions
+        .iter()
+        .map(|kept| kept.emoji.as_str())
+        .collect();
+    assert_eq!(emoji, ["🙏", "❤️", "😂"]);
+
+    body.react(Reaction {
+        emoji: String::new(),
+        ..mine
+    });
+    body.react(someone("222@lid", ""));
+    assert_eq!(body.reactions, [someone("111@lid", "❤️")]);
+}
+
+#[test]
+fn a_reaction_in_a_readable_chat_is_captured_with_who_reacted() {
+    let account_id = Uuid::new_v4();
+    let feed = feed(account_id, readers(account_id, vec![reading(&[ADA])]));
+    let Some(Change::Reacted {
+        message_id,
+        reaction,
+        ..
+    }) = feed.captured(&direct(ADA, "R1", reacting("A1", "👍")))
+    else {
+        panic!("not captured");
+    };
+    assert_eq!(message_id, "A1");
+    assert_eq!(reaction.emoji, "👍");
+    assert_eq!(reaction.sender_number.as_deref(), Some(ADA));
+    assert!(!reaction.from_me);
+    assert!(
+        feed.captured(&direct(BOB, "R2", reacting("B1", "👍")))
+            .is_none()
+    );
+}
+
+#[sqlx::test]
+async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
+    let cipher = Cipher::new(&[0; 32]);
+    let (user_id, account_id) = account(&pool).await;
+    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let ada = || Chat::Number(ADA.to_owned());
+    let run = async |change| {
+        apply(&pool, &cipher, &readers, account_id, change)
+            .await
+            .unwrap();
+    };
+    let react = |message_id: &str, reaction| Change::Reacted {
+        chat: ada(),
+        message_id: message_id.to_owned(),
+        reaction,
+    };
+
+    run(arrived(ada(), "A1", "Lunch at one?")).await;
+    run(react("A1", someone(&format!("{ADA}@s.whatsapp.net"), "👍"))).await;
+    // A message that isn't kept takes no reaction, and nothing new is kept
+    run(react("A9", someone(&format!("{ADA}@s.whatsapp.net"), "👍"))).await;
+    assert_eq!(kept(&pool, user_id, ADA).await.len(), 1);
+
+    let first = inbox_messages::find(&pool, scope(user_id, "contact", ADA), "A1")
+        .await
+        .unwrap()
+        .unwrap();
+    let body = open_body(&cipher, &first).unwrap();
+    assert_eq!(body.text.as_deref(), Some("Lunch at one?"));
+    assert_eq!(body.reactions.len(), 1);
+    // In a chat with one person, whoever reacted isn't the owner is that person
+    assert_eq!(body.reactions[0].sender_number.as_deref(), Some(ADA));
 }

@@ -89,6 +89,8 @@ struct DeliveryResponse {
     /// The picture or file it carried, its body being the caption
     #[schema(required = true)]
     attachment: Option<DeliveryAttachment>,
+    /// Whether it's a reaction, its body being the emoji, which is empty when it took one back
+    reaction: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -117,6 +119,7 @@ impl From<Row> for DeliveryResponse {
                 kind,
                 file_name: row.file_name,
             }),
+            reaction: row.react_to.is_some(),
         }
     }
 }

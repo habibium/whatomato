@@ -16,7 +16,9 @@ use whatsapp_rust::{
     wacore::history_sync::{HistorySyncStream, MAX_DECOMPRESSED},
 };
 
-use super::{Body, Chat, Content, Readers, chat_of_jid, content_of, named, seal_body, terms};
+use super::{
+    Body, Chat, Content, Reaction, Readers, chat_of_jid, content_of, named, seal_body, terms,
+};
 use crate::{
     crypto::Cipher,
     db::{history_chunks, inbox_messages, whatsapp_accounts},
@@ -298,6 +300,7 @@ pub(super) fn parse(
         };
         let mut kept: Vec<Imported> = Vec::new();
         let mut edits = Vec::new();
+        let mut reactions = Vec::new();
         let mut removed = Vec::new();
         for entry in &conversation.messages {
             let Some(info) = entry.message.as_option() else {
@@ -320,6 +323,9 @@ pub(super) fn parse(
                     edits.push((message_id, text, mentions));
                 }
                 Some(Entry::Revoke(message_id)) => removed.push(message_id),
+                Some(Entry::Reaction(message_id, reaction)) => {
+                    reactions.push((message_id, reaction));
+                }
                 None => {}
             }
         }
@@ -331,6 +337,14 @@ pub(super) fn parse(
                 message.body.text = text;
                 message.body.mentions = mentions;
                 message.body.edited = true;
+            }
+        }
+        for (message_id, reaction) in reactions {
+            if let Some(message) = kept
+                .iter_mut()
+                .find(|message| message.message_id == message_id)
+            {
+                message.body.react(reaction);
             }
         }
         messages.extend(
@@ -350,6 +364,62 @@ enum Entry {
     Message(Box<Imported>),
     Edit(String, Option<String>, Vec<String>),
     Revoke(String),
+    /// The id of the message reacted to, and the reaction
+    Reaction(String, Reaction),
+}
+
+/// Who a message or reaction in a conversation came from: the owner, or the participant a group
+/// names, or the person a direct chat is with
+fn author(from_me: bool, participant: Option<&str>, chat_jid: &str, own: &str) -> String {
+    if from_me {
+        return own.to_owned();
+    }
+    participant
+        .filter(|jid| !jid.is_empty())
+        .unwrap_or(chat_jid)
+        .parse::<Jid>()
+        .map_or_default(|jid| jid.to_non_ad().to_string())
+}
+
+fn number_in(jid: &str) -> Option<String> {
+    jid.strip_suffix("@s.whatsapp.net").map(str::to_owned)
+}
+
+/// The reactions WhatsApp gives with a message, latest first
+fn reactions_of(info: &wa::WebMessageInfo, chat_jid: &str) -> Vec<Reaction> {
+    let mut body = Body {
+        sender_jid: String::new(),
+        sender_number: None,
+        sender_name: None,
+        kind: super::Kind::Text,
+        text: None,
+        file_name: None,
+        reply_to: None,
+        mentions: Vec::new(),
+        edited: false,
+        media: None,
+        reactions: Vec::new(),
+    };
+    let mut given: Vec<&wa::Reaction> = info.reactions.iter().collect();
+    given.sort_by_key(|reaction| reaction.sender_timestamp_ms.unwrap_or_default());
+    for reaction in given {
+        let Some(key) = reaction.key.as_option() else {
+            continue;
+        };
+        let from_me = key.from_me.unwrap_or(false);
+        let sender_jid = if from_me {
+            String::new()
+        } else {
+            author(false, key.participant.as_deref(), chat_jid, "")
+        };
+        body.react(Reaction {
+            sender_number: number_in(&sender_jid),
+            sender_jid,
+            from_me,
+            emoji: reaction.text.as_deref().map_or("", str::trim).to_owned(),
+        });
+    }
+    body.reactions
 }
 
 /// One message of the conversation `chat_jid` names, as the inbox keeps it
@@ -377,22 +447,31 @@ fn read_entry(info: &wa::WebMessageInfo, chat_jid: &str, own: &str) -> Option<En
             mentions,
         } => return Some(Entry::Edit(message_id, text, mentions)),
         Content::Revoke { message_id } => return Some(Entry::Revoke(message_id)),
+        Content::Reaction {
+            message_id: target,
+            emoji,
+        } => {
+            let participant = key.participant.as_deref().or(info.participant.as_deref());
+            let sender_jid = if from_me {
+                String::new()
+            } else {
+                author(false, participant, chat_jid, own)
+            };
+            return Some(Entry::Reaction(
+                target,
+                Reaction {
+                    sender_number: number_in(&sender_jid),
+                    sender_jid,
+                    from_me,
+                    emoji,
+                },
+            ));
+        }
         Content::Nothing => return None,
     };
-    let sender = if from_me {
-        own.to_owned()
-    } else {
-        key.participant
-            .as_deref()
-            .or(info.participant.as_deref())
-            .filter(|jid| !jid.is_empty())
-            .unwrap_or(chat_jid)
-            .parse::<Jid>()
-            .map_or_default(|jid| jid.to_non_ad().to_string())
-    };
-    let sender_number = (!from_me)
-        .then(|| sender.strip_suffix("@s.whatsapp.net").map(str::to_owned))
-        .flatten();
+    let participant = key.participant.as_deref().or(info.participant.as_deref());
+    let sender = author(from_me, participant, chat_jid, own);
+    let sender_number = (!from_me).then(|| number_in(&sender)).flatten();
     let name = info.push_name.as_deref().map_or("", str::trim);
     Some(Entry::Message(Box::new(Imported {
         chat: Chat::Number(String::new()),
@@ -411,6 +490,7 @@ fn read_entry(info: &wa::WebMessageInfo, chat_jid: &str, own: &str) -> Option<En
             mentions,
             edited: false,
             media,
+            reactions: reactions_of(info, chat_jid),
         },
     })))
 }

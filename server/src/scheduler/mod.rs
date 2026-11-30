@@ -181,6 +181,15 @@ pub trait Sender: Clone + Send + Sync + 'static {
         mentions: Vec<String>,
         file: Option<OutgoingFile>,
     ) -> impl Future<Output = Result<(), SendFailure>> + Send;
+
+    /// Reacts to `message_id` with `emoji`; an empty one takes the owner's reaction back
+    fn react(
+        &self,
+        user_id: Uuid,
+        to: Recipient,
+        message_id: String,
+        emoji: String,
+    ) -> impl Future<Output = Result<(), SendFailure>> + Send;
 }
 
 impl Sender for WhatsApp {
@@ -199,6 +208,16 @@ impl Sender for WhatsApp {
     ) -> Result<(), SendFailure> {
         self.send_text(user_id, to, body, reply_to, mentions, file)
             .await
+    }
+
+    async fn react(
+        &self,
+        user_id: Uuid,
+        to: Recipient,
+        message_id: String,
+        emoji: String,
+    ) -> Result<(), SendFailure> {
+        self.send_reaction(user_id, to, message_id, emoji).await
     }
 }
 
@@ -349,6 +368,7 @@ pub(crate) async fn enqueue_due(
             recipient: &message.recipient,
             recipient_name: message.recipient_name.as_deref(),
             body: &body,
+            react_to: None,
         };
         match &firing {
             Firing::Skip(why) => {
@@ -380,6 +400,7 @@ async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Cl
         body,
         reply_to,
         mentions,
+        react_to,
         file_id,
         attempts,
     } = delivery;
@@ -410,9 +431,14 @@ async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Cl
         (RecipientType::Contact, None) => Recipient::Number(recipient),
         (RecipientType::Group, _) => Recipient::Group(recipient),
     };
-    let outcome = sender
-        .send(user_id, to, body, reply_to, mentions, file)
-        .await;
+    let outcome = match react_to {
+        Some(message_id) => sender.react(user_id, to, message_id, body).await,
+        None => {
+            sender
+                .send(user_id, to, body, reply_to, mentions, file)
+                .await
+        }
+    };
     if let Err(failure) = &outcome {
         tracing::warn!(delivery = %id, %user_id, ?failure, attempts, "a send failed");
     }
@@ -504,6 +530,8 @@ mod tests {
         exact: Arc<Mutex<Vec<bool>>>,
         /// The file each send carried
         files: Arc<Mutex<Vec<Option<OutgoingFile>>>>,
+        /// The message and emoji of each reaction
+        reactions: Arc<Mutex<Vec<(String, String)>>>,
         answers: Arc<Mutex<Vec<Result<(), SendFailure>>>>,
     }
 
@@ -513,6 +541,7 @@ mod tests {
                 sent: Arc::default(),
                 exact: Arc::default(),
                 files: Arc::default(),
+                reactions: Arc::default(),
                 answers: Arc::new(Mutex::new(answers)),
             }
         }
@@ -550,6 +579,18 @@ mod tests {
             } else {
                 answers.remove(0)
             }
+        }
+
+        async fn react(
+            &self,
+            _user_id: Uuid,
+            _to: Recipient,
+            message_id: String,
+            emoji: String,
+        ) -> Result<(), SendFailure> {
+            tokio::task::yield_now().await;
+            self.reactions.lock().unwrap().push((message_id, emoji));
+            Ok(())
         }
     }
 
@@ -677,6 +718,7 @@ mod tests {
                 recipient: "15550001",
                 recipient_name: None,
                 body: "hello",
+                react_to: None,
             },
         )
         .await
@@ -1022,6 +1064,35 @@ mod tests {
         assert_eq!(
             *sender.sent.lock().unwrap(),
             vec![(owner, "15550001".to_owned())]
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_reaction_goes_out_as_one_and_not_as_text(pool: PgPool) {
+        let owner = user(&pool).await;
+        let id = queued(&pool, owner).await;
+        sqlx::query!(
+            "UPDATE deliveries SET react_to = 'A1', body = '👍' WHERE id = $1",
+            id
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let sender = FakeSender::answering(Vec::new());
+
+        deliver(
+            pool.clone(),
+            cipher(),
+            sender.clone(),
+            claim_one(&pool).await,
+        )
+        .await;
+
+        assert_eq!(row(&pool, id).await.status, "sent");
+        assert!(sender.sent.lock().unwrap().is_empty());
+        assert_eq!(
+            *sender.reactions.lock().unwrap(),
+            vec![("A1".to_owned(), "👍".to_owned())]
         );
     }
 

@@ -53,6 +53,7 @@ impl Notification {
             ApprovalKind::Send => "wants to send a message",
             ApprovalKind::ScheduleCreate => "wants to schedule a message",
             ApprovalKind::ScheduleUpdate => "wants to change a scheduled message",
+            ApprovalKind::React => "wants to react to a message",
         };
         let to = match (&approval.recipient_name, approval.recipient_type) {
             (Some(name), _) => name.clone(),

@@ -26,6 +26,8 @@ pub struct Delivery {
     /// What its picture or file went as, if it carried one
     pub file_kind: Option<FileKind>,
     pub file_name: Option<String>,
+    /// The message it reacts to, `body` being the emoji
+    pub react_to: Option<String>,
 }
 
 pub struct NewDelivery<'a> {
@@ -40,6 +42,8 @@ pub struct NewDelivery<'a> {
     pub reply_to: Option<&'a str>,
     /// The numbers it tags, each written as `@number` in `body`
     pub mentions: &'a [String],
+    /// The message it reacts to with the emoji in `body`, which is empty to take one back
+    pub react_to: Option<&'a str>,
 }
 
 /// A delivery taken off the queue to send
@@ -53,6 +57,7 @@ pub struct Claimed {
     pub body: String,
     pub reply_to: Option<String>,
     pub mentions: Vec<String>,
+    pub react_to: Option<String>,
     /// The picture or file it carries
     pub file_id: Option<Uuid>,
     /// Counting this one
@@ -63,8 +68,8 @@ pub async fn create(db: impl PgExecutor<'_>, delivery: NewDelivery<'_>) -> sqlx:
     sqlx::query_scalar!(
         "INSERT INTO deliveries \
          (user_id, scheduled_message_id, connection_id, recipient_type, recipient, \
-          recipient_name, body, reply_to, mentions) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+          recipient_name, body, reply_to, mentions, react_to) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
         delivery.user_id,
         delivery.scheduled_message_id,
         delivery.connection_id,
@@ -74,6 +79,7 @@ pub async fn create(db: impl PgExecutor<'_>, delivery: NewDelivery<'_>) -> sqlx:
         delivery.body,
         delivery.reply_to,
         delivery.mentions,
+        delivery.react_to,
     )
     .fetch_one(db)
     .await
@@ -151,7 +157,7 @@ pub async fn page(
                d.recipient_type AS "recipient_type: RecipientType", d.recipient,
                d.recipient_name, d.body, d.status AS "status: DeliveryStatus", d.error,
                d.created_at, d.sent_at, f.kind AS "file_kind?: FileKind",
-               f.file_name AS "file_name?"
+               f.file_name AS "file_name?", d.react_to
            FROM deliveries d LEFT JOIN agent_connections c ON c.id = d.connection_id
                LEFT JOIN outgoing_files f ON f.id = d.file_id
            WHERE d.user_id = $1 AND ($2::text IS NULL OR d.recipient = $2)
@@ -225,7 +231,7 @@ pub async fn claim(db: impl PgExecutor<'_>, busy: &[Uuid]) -> sqlx::Result<Vec<C
            )
            RETURNING id, user_id, connection_id,
                recipient_type AS "recipient_type: RecipientType", recipient, body, reply_to,
-               mentions, file_id, attempts"#,
+               mentions, react_to, file_id, attempts"#,
         busy,
     )
     .fetch_all(db)

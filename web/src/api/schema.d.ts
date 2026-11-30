@@ -1443,7 +1443,7 @@ export interface components {
             paused: number;
         };
         /** @enum {string} */
-        ApprovalKind: "send" | "schedule_create" | "schedule_update";
+        ApprovalKind: "send" | "schedule_create" | "schedule_update" | "react";
         /** @enum {string} */
         ApprovalStatus: "waiting" | "approved" | "rejected" | "expired";
         ApproveRequest: {
@@ -1595,6 +1595,8 @@ export interface components {
             error: string | null;
             /** Format: uuid */
             id: string;
+            /** @description Whether it's a reaction, its body being the emoji, which is empty when it took one back */
+            reaction: boolean;
             recipient: string;
             recipient_name: string | null;
             recipient_type: components["schemas"]["RecipientType"];
@@ -1694,6 +1696,8 @@ export interface components {
         HistoryRequest: {
             keep: components["schemas"]["History"];
         };
+        /** @enum {string} */
+        Kind: "text" | "image" | "video" | "audio" | "document" | "sticker" | "location" | "contact" | "poll";
         LinkRequest: components["schemas"]["Reauth"] & {
             /**
              * @description Link with a code typed on the phone that has this number, instead of a QR code. Digits with
@@ -1874,6 +1878,18 @@ export interface components {
              */
             months: number;
         } | "all";
+        ReactedMessage: {
+            /** @description Whether the owner wrote it */
+            from_me: boolean;
+            kind: components["schemas"]["Kind"];
+            /** @description Who else did: the name they gave themselves, and their number */
+            sender_name: string | null;
+            sender_number: string | null;
+            /** Format: date-time */
+            sent_at: string;
+            /** @description Its text or caption, or else a document's file name */
+            text: string | null;
+        };
         /**
          * @description The password, or one of the user's passkeys in its place, asked again before a change that
          *     would let someone holding only a stolen session cookie keep access or lock the owner out, such
@@ -1920,6 +1936,7 @@ export interface components {
             /** @description The whole text, as the agent wrote it; variables are filled in when it goes out */
             body: string;
             kind: components["schemas"]["ApprovalKind"];
+            reacts_to: null | components["schemas"]["ReactedMessage"];
             recipient: string;
             recipient_name: string | null;
             recipient_type: components["schemas"]["RecipientType"];

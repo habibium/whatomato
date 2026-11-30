@@ -92,7 +92,7 @@ impl History {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Text,
@@ -128,9 +128,43 @@ pub struct Body {
     /// Where to fetch its picture or file from
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<Box<MediaRef>>,
+    /// One per person who reacted, the latest first
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
 }
 
+/// Someone's reaction to a kept message
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    /// As WhatsApp addressed whoever reacted; empty for the owner
+    pub sender_jid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_number: Option<String>,
+    #[serde(default)]
+    pub from_me: bool,
+    pub emoji: String,
+}
+
+/// Reactions one message keeps at most; a busy group's oldest go first
+const REACTIONS_MAX: usize = 256;
+
 impl Body {
+    /// Puts `reaction` in place of the same person's earlier one; an empty emoji takes theirs back
+    pub(super) fn react(&mut self, reaction: Reaction) {
+        let same = |kept: &Reaction| {
+            if reaction.from_me || kept.from_me {
+                return reaction.from_me == kept.from_me;
+            }
+            kept.sender_jid == reaction.sender_jid
+                || (kept.sender_number.is_some() && kept.sender_number == reaction.sender_number)
+        };
+        self.reactions.retain(|kept| !same(kept));
+        if !reaction.emoji.is_empty() {
+            self.reactions.insert(0, reaction);
+            self.reactions.truncate(REACTIONS_MAX);
+        }
+    }
+
     /// A text the owner sent from this device
     pub(super) const fn sent(
         sender_jid: String,
@@ -149,6 +183,7 @@ impl Body {
             mentions,
             edited: false,
             media: None,
+            reactions: Vec::new(),
         }
     }
 }
@@ -307,6 +342,12 @@ pub(super) enum Change {
         text: Option<String>,
         mentions: Vec<String>,
     },
+    Reacted {
+        chat: Chat,
+        /// The message reacted to
+        message_id: String,
+        reaction: Reaction,
+    },
     Removed {
         chat: Chat,
         message_id: String,
@@ -401,6 +442,24 @@ impl Inbox {
         let _ = self.changes.send((account_id, change));
     }
 
+    /// Keeps a reaction this device sent, if the message it reacts to is kept
+    pub(super) fn reacted(&self, account_id: Uuid, chat: &Jid, message_id: &str, emoji: String) {
+        let Some(chat) = chat_of_jid(chat) else {
+            return;
+        };
+        let change = Change::Reacted {
+            chat,
+            message_id: message_id.to_owned(),
+            reaction: Reaction {
+                sender_jid: String::new(),
+                sender_number: None,
+                from_me: true,
+                emoji,
+            },
+        };
+        let _ = self.changes.send((account_id, change));
+    }
+
     pub(super) fn feed(&self, account_id: Uuid) -> Feed {
         Feed {
             account_id,
@@ -475,6 +534,7 @@ impl Feed {
                         mentions,
                         edited: false,
                         media,
+                        reactions: Vec::new(),
                     },
                 }
             }
@@ -488,6 +548,26 @@ impl Feed {
                 text,
                 mentions,
             },
+            Content::Reaction { message_id, emoji } => {
+                let source = &info.source;
+                let number = |jid: &Jid| jid.server.is_pn_family().then(|| jid.user.to_string());
+                Change::Reacted {
+                    chat,
+                    message_id,
+                    reaction: Reaction {
+                        sender_jid: if source.is_from_me {
+                            String::new()
+                        } else {
+                            source.sender.to_non_ad().to_string()
+                        },
+                        sender_number: number(&source.sender)
+                            .or_else(|| source.sender_alt.as_ref().and_then(number))
+                            .filter(|_| !source.is_from_me),
+                        from_me: source.is_from_me,
+                        emoji,
+                    },
+                }
+            }
             Content::Revoke { message_id } => Change::Removed { chat, message_id },
             Content::Nothing => return None,
         })
@@ -596,7 +676,12 @@ pub(super) enum Content {
     Revoke {
         message_id: String,
     },
-    /// View-once messages, reactions, and what WhatsApp sends for its own bookkeeping
+    /// A reaction to `message_id`; an empty emoji takes one back
+    Reaction {
+        message_id: String,
+        emoji: String,
+    },
+    /// View-once messages, and what WhatsApp sends for its own bookkeeping
     Nothing,
 }
 
@@ -634,6 +719,17 @@ pub(super) fn content_of(message: &wa::Message) -> Content {
             }
             _ => Content::Nothing,
         };
+    }
+    if let Some(reaction) = base.reaction_message.as_option() {
+        let target = reaction
+            .key
+            .as_option()
+            .and_then(|key| key.id.clone())
+            .filter(|id| !id.is_empty());
+        return target.map_or(Content::Nothing, |message_id| Content::Reaction {
+            message_id,
+            emoji: reaction.text.as_deref().map_or("", str::trim).to_owned(),
+        });
     }
 
     let text = filled(base.text_content().or_else(|| base.get_caption()));
@@ -771,28 +867,40 @@ pub(super) async fn apply(
             text,
             mentions,
         } => {
-            let Some((recipient_type, id)) = kept(pool, readers, account_id, chat).await? else {
-                return Ok(());
+            let edit = move |body: &mut Body| {
+                body.text = text;
+                body.mentions = mentions;
+                body.edited = true;
             };
-            let kind = recipient_type.as_str();
-            let Some(kept) =
-                inbox_messages::find_in_account(pool, account_id, kind, &id, &message_id).await?
-            else {
-                return Ok(());
-            };
-            let mut body = open_body(cipher, &kept)?;
-            body.text = text;
-            body.mentions = mentions;
-            body.edited = true;
-            let sealed = seal_body(
+            rewrite(pool, cipher, readers, (account_id, chat), &message_id, edit).await?;
+        }
+        Change::Reacted {
+            chat,
+            message_id,
+            mut reaction,
+        } => {
+            if reaction.sender_number.is_none()
+                && !reaction.from_me
+                && let Some((recipient_type, id)) = named(pool, account_id, chat.clone()).await?
+            {
+                reaction.sender_number = sender_number(
+                    pool,
+                    account_id,
+                    (recipient_type, &id),
+                    &reaction.sender_jid,
+                )
+                .await?;
+            }
+            let react = move |body: &mut Body| body.react(reaction);
+            rewrite(
+                pool,
                 cipher,
-                account_id,
-                (recipient_type, &id),
+                readers,
+                (account_id, chat),
                 &message_id,
-                &body,
-            )?;
-            let terms = terms::of_body(cipher, account_id, &body);
-            inbox_messages::replace_body(pool, &kept, &sealed, &terms).await?;
+                react,
+            )
+            .await?;
         }
         // Removals don't ask who may read: what was kept goes either way
         Change::Removed { chat, message_id } => {
@@ -807,6 +915,32 @@ pub(super) async fn apply(
             }
         }
     }
+    Ok(())
+}
+
+/// Changes a kept message in place and seals it again, if its chat is kept and it is
+async fn rewrite(
+    pool: &PgPool,
+    cipher: &Cipher,
+    readers: &Readers,
+    (account_id, chat): (Uuid, Chat),
+    message_id: &str,
+    change: impl FnOnce(&mut Body) + Send,
+) -> anyhow::Result<()> {
+    let Some((recipient_type, id)) = kept(pool, readers, account_id, chat).await? else {
+        return Ok(());
+    };
+    let kind = recipient_type.as_str();
+    let Some(kept) =
+        inbox_messages::find_in_account(pool, account_id, kind, &id, message_id).await?
+    else {
+        return Ok(());
+    };
+    let mut body = open_body(cipher, &kept)?;
+    change(&mut body);
+    let sealed = seal_body(cipher, account_id, (recipient_type, &id), message_id, &body)?;
+    let terms = terms::of_body(cipher, account_id, &body);
+    inbox_messages::replace_body(pool, &kept, &sealed, &terms).await?;
     Ok(())
 }
 

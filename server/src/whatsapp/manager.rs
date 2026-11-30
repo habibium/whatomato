@@ -13,10 +13,10 @@ use uuid::Uuid;
 use whatsapp_rust::version;
 
 use super::{
-    inbox::{History, open_body},
+    inbox::{Body, History, open_body},
     media::OutgoingFile,
     status::{Status, StopReason},
-    supervisor::{self, Context, Extras, Handle, Quote, Recipient, SendFailure},
+    supervisor::{self, Context, Extras, Handle, Quote, ReactTarget, Recipient, SendFailure},
 };
 use crate::db::{
     inbox_messages,
@@ -197,8 +197,50 @@ impl WhatsApp {
             .await
     }
 
+    /// Reacts to a kept message with `emoji`, an empty one taking the owner's reaction back
+    ///
+    /// # Errors
+    /// [`SendFailure::TargetGone`] when the message is no longer kept, else why it didn't go out.
+    pub async fn send_reaction(
+        &self,
+        user_id: Uuid,
+        to: Recipient,
+        message_id: String,
+        emoji: String,
+    ) -> Result<(), SendFailure> {
+        let handle = self.lock().get(&user_id).cloned();
+        let Some(handle) = handle else {
+            return Err(SendFailure::NotLinked);
+        };
+        let (kept, body) = self
+            .kept(user_id, &to, &message_id)
+            .await
+            .ok_or(SendFailure::TargetGone)?;
+        let target = ReactTarget {
+            message_id,
+            from_me: kept.from_me,
+            sender_jid: body.sender_jid,
+        };
+        handle.react(to, target, emoji).await
+    }
+
     /// The kept message a reply quotes. One no longer kept leaves the reply an ordinary message.
     async fn quote(&self, user_id: Uuid, to: &Recipient, message_id: String) -> Option<Quote> {
+        let (_, body) = self.kept(user_id, to, &message_id).await?;
+        Some(Quote {
+            message_id,
+            sender_jid: body.sender_jid,
+            text: body.text,
+        })
+    }
+
+    /// A message kept in the chat `to` names, opened
+    async fn kept(
+        &self,
+        user_id: Uuid,
+        to: &Recipient,
+        message_id: &str,
+    ) -> Option<(inbox_messages::Kept, Body)> {
         let (kind, chat) = match to {
             Recipient::Number(number) | Recipient::ExactNumber(number) => ("contact", number),
             Recipient::Group(id) => ("group", id),
@@ -208,22 +250,14 @@ impl WhatsApp {
             chat: Some((kind, chat)),
             since: None,
         };
-        let kept = inbox_messages::find(&self.context.pool, scope, &message_id)
+        let kept = inbox_messages::find(&self.context.pool, scope, message_id)
             .await
-            .inspect_err(
-                |error| tracing::warn!(%user_id, ?error, "couldn't look up a quoted message"),
-            )
+            .inspect_err(|error| tracing::warn!(%user_id, ?error, "couldn't look up a message"))
             .ok()??;
         let body = open_body(&self.context.cipher, &kept)
-            .inspect_err(
-                |error| tracing::warn!(%user_id, "a quoted message didn't open: {error:#}"),
-            )
+            .inspect_err(|error| tracing::warn!(%user_id, "a kept message didn't open: {error:#}"))
             .ok()?;
-        Some(Quote {
-            message_id,
-            sender_jid: body.sender_jid,
-            text: body.text,
-        })
+        Some((kept, body))
     }
 
     /// Gives `user_id` a supervisor in `status` with no client behind it, so tests can see an

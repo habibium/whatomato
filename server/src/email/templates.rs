@@ -332,6 +332,12 @@ pub fn agent_alert(alert: &AgentAlert, app_url: &Url) -> anyhow::Result<Email> {
                     "asked to change one of your scheduled messages. It stays as it is unless you approve the change within 24 hours.",
                     "Review the change",
                 ),
+                ApprovalKind::React => (
+                    "A reaction is waiting for your approval",
+                    "A reaction is waiting for your approval.",
+                    "asked to react to a message from your WhatsApp. It won't go out unless you approve it within 24 hours.",
+                    "Review the reaction",
+                ),
             };
             (
                 subject,

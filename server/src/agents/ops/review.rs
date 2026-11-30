@@ -25,7 +25,7 @@ use crate::{
         variables,
     },
     state::AppState,
-    whatsapp::{media::FileNote, status::Status},
+    whatsapp::{inbox::Kind, media::FileNote, status::Status},
 };
 
 /// 2 added [`Request::ScheduleUpdate`]'s `schedule_updated_at`; a version 1 payload has none
@@ -53,6 +53,37 @@ pub enum Request {
         schedule_updated_at: Option<DateTime<Utc>>,
         schedule: ScheduleRequest,
     },
+    React(ReactRequest),
+}
+
+/// A reaction, and what the owner needs to tell which message it's for
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactRequest {
+    pub recipient_type: RecipientType,
+    pub recipient: String,
+    pub recipient_name: Option<String>,
+    /// The message it reacts to
+    pub message_id: String,
+    /// Empty to take the owner's reaction back
+    pub emoji: String,
+    /// The message as it was when the agent asked
+    pub message: ReactedMessage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ReactedMessage {
+    pub kind: Kind,
+    /// Its text or caption, or else a document's file name
+    #[schema(required = true)]
+    pub text: Option<String>,
+    pub sent_at: DateTime<Utc>,
+    /// Whether the owner wrote it
+    pub from_me: bool,
+    /// Who else did: the name they gave themselves, and their number
+    #[schema(required = true)]
+    pub sender_name: Option<String>,
+    #[schema(required = true)]
+    pub sender_number: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +143,7 @@ impl Request {
             Self::Send(_) => ApprovalKind::Send,
             Self::ScheduleCreate(_) => ApprovalKind::ScheduleCreate,
             Self::ScheduleUpdate { .. } => ApprovalKind::ScheduleUpdate,
+            Self::React(_) => ApprovalKind::React,
         }
     }
 
@@ -129,6 +161,11 @@ impl Request {
                 &schedule.recipient,
                 schedule.recipient_name.as_deref(),
             ),
+            Self::React(react) => (
+                react.recipient_type,
+                &react.recipient,
+                react.recipient_name.as_deref(),
+            ),
         }
     }
 
@@ -138,6 +175,7 @@ impl Request {
             Self::ScheduleCreate(schedule) | Self::ScheduleUpdate { schedule, .. } => {
                 &mut schedule.body
             }
+            Self::React(react) => &mut react.emoji,
         }
     }
 }
@@ -204,6 +242,10 @@ pub struct Requested {
     /// The picture or file a send carries, its text being the caption
     #[schema(required = true)]
     pub attachment: Option<FileNote>,
+    /// For a reaction, the message it's for; `body` is then the emoji, empty to take the owner's
+    /// reaction back
+    #[schema(required = true)]
+    pub reacts_to: Option<ReactedMessage>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -239,6 +281,20 @@ impl Requested {
                     timezone: send.timezone.unwrap_or_else(|| "UTC".to_owned()),
                     schedule: None,
                     attachment: send.file,
+                    reacts_to: None,
+                };
+            }
+            Request::React(react) => {
+                return Self {
+                    kind,
+                    recipient_type: react.recipient_type,
+                    recipient: react.recipient,
+                    recipient_name: react.recipient_name,
+                    body: react.emoji,
+                    timezone: "UTC".to_owned(),
+                    schedule: None,
+                    attachment: None,
+                    reacts_to: Some(react.message),
                 };
             }
             Request::ScheduleCreate(schedule) => (schedule, None),
@@ -272,6 +328,7 @@ impl Requested {
             body: schedule.body,
             timezone: schedule.timezone,
             attachment: None,
+            reacts_to: None,
             schedule: Some(RequestedSchedule {
                 scheduled_message_id,
                 schedule_kind: schedule.schedule_kind,
@@ -389,16 +446,24 @@ async fn check_now(
             schedule.draft().check(&mut errors);
             draft::check_template(&state.pool, schedule.template_id, user_id, &mut errors).await?;
         }
+        Request::React(react) => {
+            draft::check_recipient(react.recipient_type, &react.recipient, None, &mut errors);
+            super::reactions::check_emoji(&react.emoji, &mut errors);
+        }
     }
     if !errors.is_empty() {
         return Err(ReviewError::CantApprove(for_owner(&errors)));
     }
-    let Request::Send(send) = request else {
-        return Ok(None);
-    };
-    if let Some(problem) = whatsapp_for_owner(&state.whatsapp.status(user_id)) {
+    if matches!(request, Request::Send(_) | Request::React(_))
+        && let Some(problem) = whatsapp_for_owner(&state.whatsapp.status(user_id))
+    {
         return Err(ReviewError::CantApprove(vec![problem.to_owned()]));
     }
+    let send = match request {
+        Request::Send(send) => send,
+        Request::React(react) => return Ok(Some(react.emoji.trim().to_owned())),
+        Request::ScheduleCreate(_) | Request::ScheduleUpdate { .. } => return Ok(None),
+    };
     let to = variables::To {
         recipient_type: send.recipient_type,
         recipient: &send.recipient,
@@ -437,6 +502,7 @@ fn for_owner(errors: &ValidationErrors) -> Vec<String> {
                     "recurrence" => "repeat",
                     "timezone" => "time zone",
                     "template_id" => "template",
+                    "emoji" => "reaction",
                     other => other,
                 };
                 let predicate = ["must ", "is ", "isn't ", "can't "]
@@ -518,12 +584,35 @@ async fn carry_out(
                     body: filled.unwrap_or(&send.body),
                     reply_to: send.reply_to.as_deref(),
                     mentions: &send.mentions,
+                    react_to: None,
                 },
             )
             .await?;
             if let Some(file) = &send.file {
                 deliveries::attach_file(&mut *transaction, delivery_id, file.id).await?;
             }
+            Became {
+                delivery_id: Some(delivery_id),
+                scheduled_message_id: None,
+            }
+        }
+        Request::React(react) => {
+            let delivery_id = deliveries::create(
+                &mut *transaction,
+                NewDelivery {
+                    user_id,
+                    scheduled_message_id: None,
+                    connection_id: Some(connection_id),
+                    recipient_type: react.recipient_type,
+                    recipient: &react.recipient,
+                    recipient_name: react.recipient_name.as_deref(),
+                    body: filled.unwrap_or(&react.emoji),
+                    reply_to: None,
+                    mentions: &[],
+                    react_to: Some(&react.message_id),
+                },
+            )
+            .await?;
             Became {
                 delivery_id: Some(delivery_id),
                 scheduled_message_id: None,

@@ -96,6 +96,7 @@ export const KIND_LABELS: Record<ApprovalKind, string> = {
   send: 'Send a message now',
   schedule_create: 'Schedule a new message',
   schedule_update: 'Change a scheduled message',
+  react: 'React to a message',
 }
 
 export const APPROVAL_DOTS: Record<ApprovalStatus, Dot> = {
@@ -116,6 +117,7 @@ const TOOL_PHRASES: Record<string, string> = {
   whoami: 'Checked what it may do',
   find_chats: 'Looked up chats',
   send_message: 'Sent a message',
+  react_to_message: 'Reacted to a message',
   list_deliveries: 'Checked sent messages',
   get_approval: 'Checked an approval',
   list_approvals: 'Checked its approvals',
@@ -133,6 +135,7 @@ const TOOL_PHRASES: Record<string, string> = {
 /** Activity names what was tried, so a refused send reads "Tried to send a message". */
 const TRIED: Record<string, string> = {
   send_message: 'Tried to send a message',
+  react_to_message: 'Tried to react to a message',
   schedule_message: 'Tried to schedule a message',
   update_scheduled_message: 'Tried to change a scheduled message',
   delete_scheduled_message: 'Tried to delete a scheduled message',
@@ -147,6 +150,7 @@ const TRIED: Record<string, string> = {
 
 const ASKED: Record<string, string> = {
   send_message: 'Asked to send a message',
+  react_to_message: 'Asked to react to a message',
   schedule_message: 'Asked to schedule a message',
   update_scheduled_message: 'Asked to change a scheduled message',
 }

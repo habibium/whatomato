@@ -19,7 +19,7 @@ use crate::{
     state::AppState,
     whatsapp::{
         contacts::open_names,
-        inbox::{Body, History, Kind, open_body, terms},
+        inbox::{Body, History, Kind, Reaction, open_body, terms},
         status::Status,
     },
 };
@@ -119,6 +119,19 @@ pub struct MessageView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<MentionView>,
     pub edited: bool,
+    /// Who reacted and with what, the latest first. `react_to_message` adds the owner's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<ReactionView>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ReactionView {
+    pub emoji: String,
+    /// As saved in the owner's contacts; empty for the owner
+    pub name: Option<String>,
+    pub number: Option<String>,
+    /// Whether the owner reacted, from any of their devices or through a connection
+    pub owner: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -277,6 +290,11 @@ impl Names {
             }
         });
         let mentions = body.mentions.iter().map(|jid| self.mention(jid)).collect();
+        let reactions = body
+            .reactions
+            .into_iter()
+            .map(|reaction| self.reaction(reaction))
+            .collect();
         MessageView {
             id: message.message_id,
             sent_at: message.sent_at,
@@ -289,6 +307,31 @@ impl Names {
             reply_to: body.reply_to,
             mentions,
             edited: body.edited,
+            reactions,
+        }
+    }
+
+    fn reaction(&self, reaction: Reaction) -> ReactionView {
+        if reaction.from_me {
+            return ReactionView {
+                emoji: reaction.emoji,
+                name: None,
+                number: self.owner.clone(),
+                owner: true,
+            };
+        }
+        let number = reaction
+            .sender_number
+            .or_else(|| self.number_of(&reaction.sender_jid));
+        ReactionView {
+            emoji: reaction.emoji,
+            name: number
+                .as_ref()
+                .and_then(|number| self.contacts.get(number))
+                .filter(|name| !name.is_empty())
+                .cloned(),
+            owner: number.is_some() && number == self.owner,
+            number,
         }
     }
 }

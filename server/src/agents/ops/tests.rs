@@ -2599,13 +2599,16 @@ mod reading {
     use crate::{
         agents::{
             grant::Reach,
-            ops::inbox::{
-                ListChatsInput, ReadMessagesInput, SearchMessagesInput, list_chats, read_messages,
-                search_messages,
+            ops::{
+                inbox::{
+                    ListChatsInput, ReadMessagesInput, SearchMessagesInput, list_chats,
+                    read_messages, search_messages,
+                },
+                reactions::{ReactInput, react_to_message},
             },
         },
         db::{inbox_messages, message_history},
-        whatsapp::inbox::{Body, Kind, seal_body, terms},
+        whatsapp::inbox::{Body, Kind, Reaction, open_body, seal_body, terms},
     };
 
     const BOB: &str = "8801700000002";
@@ -2653,6 +2656,7 @@ mod reading {
             mentions: Vec::new(),
             edited: false,
             media: None,
+            reactions: Vec::new(),
         };
         let sealed =
             seal_body(&state.cipher, account.id, (recipient_type, chat), id, &body).unwrap();
@@ -3041,6 +3045,160 @@ mod reading {
         );
     }
 
+    fn react_input(recipient: &str, id: &str, emoji: &str) -> ReactInput {
+        ReactInput {
+            recipient_type: if recipient.ends_with("@g.us") {
+                RecipientType::Group
+            } else {
+                RecipientType::Contact
+            },
+            recipient: recipient.to_owned(),
+            message_id: id.to_owned(),
+            emoji: emoji.to_owned(),
+        }
+    }
+
+    async fn reacting_to(state: &AppState, id: Uuid) -> (Option<String>, String) {
+        sqlx::query_as("SELECT react_to, body FROM deliveries WHERE id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn a_reaction_follows_the_chats_sending_rule(pool: PgPool) {
+        let mut state = state(pool);
+        let owner = user(&state.pool).await;
+        connected(&state, owner);
+        save_contact(&state, owner, ADA, "Ada Lovelace").await;
+        let mut grant = reader();
+        for rule in &mut grant.chats.rules {
+            rule.send = SendLevel::Yes;
+        }
+        let caller = connect(&state, owner, &grant).await;
+        keep(&state, owner, ADA, "A1", 10, "Can we meet at 5?").await;
+        keep(&state, owner, BOB, "B1", 10, "Hello").await;
+
+        let sent = react_to_message(&state, &caller, react_input(ADA, "A1", " 👍 "))
+            .await
+            .unwrap();
+        assert_eq!(sent.outcome, SendOutcome::Queued);
+        assert_eq!(
+            reacting_to(&state, sent.delivery_id.unwrap()).await,
+            (Some("A1".to_owned()), "👍".to_owned())
+        );
+        // An empty emoji takes the owner's reaction back
+        let back = react_to_message(&state, &caller, react_input(ADA, "A1", ""))
+            .await
+            .unwrap();
+        assert_eq!(
+            reacting_to(&state, back.delivery_id.unwrap()).await,
+            (Some("A1".to_owned()), String::new())
+        );
+
+        let words = react_to_message(&state, &caller, react_input(ADA, "A1", "nice"))
+            .await
+            .unwrap_err();
+        assert!(matches!(words, OpError::Invalid(_)), "{words:?}");
+        let elsewhere = react_to_message(&state, &caller, react_input(ADA, "B1", "👍")).await;
+        assert!(
+            matches!(elsewhere, Err(OpError::NotFound(_))),
+            "{elsewhere:?}"
+        );
+        // Bob's chat may be sent to but not read, so its messages aren't known
+        let unread = react_to_message(&state, &caller, react_input(BOB, "B1", "👍")).await;
+        assert!(matches!(unread, Err(OpError::Refused { .. })), "{unread:?}");
+
+        // "Ask me first" asks, showing the owner which message it's for
+        let asking = connect(&state, owner, &reader()).await;
+        let waiting = react_to_message(&state, &asking, react_input(ADA, "A1", "❤️"))
+            .await
+            .unwrap();
+        assert_eq!(waiting.outcome, SendOutcome::WaitingForApproval);
+        let approval = agent_approvals::find(&state.pool, waiting.approval_id.unwrap(), owner)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(approval.kind, ApprovalKind::React);
+        let requested = review::Requested::new(review::open(&state.cipher, &approval).unwrap());
+        assert_eq!(requested.body, "❤️");
+        let reacts_to = requested.reacts_to.unwrap();
+        assert_eq!(reacts_to.text.as_deref(), Some("Can we meet at 5?"));
+        assert!(!reacts_to.from_me);
+
+        // The owner can't approve words in place of an emoji
+        let edited = review::approve(&state, approval.id, owner, Some("ok".to_owned())).await;
+        assert!(matches!(edited, Err(review::ReviewError::CantApprove(_))));
+        let approved = review::approve(&state, approval.id, owner, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            reacting_to(&state, approved.delivery_id.unwrap()).await,
+            (Some("A1".to_owned()), "❤️".to_owned())
+        );
+
+        state.agent_reading = false;
+        assert_eq!(
+            code(react_to_message(&state, &caller, react_input(ADA, "A1", "👍")).await),
+            "reading_unavailable"
+        );
+    }
+
+    #[sqlx::test]
+    async fn reading_shows_who_reacted_and_whether_it_was_the_owner(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        save_contact(&state, owner, ADA, "Ada Lovelace").await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 10, "Can we meet at 5?").await;
+        let account = whatsapp_accounts::find_or_create(&state.pool, owner)
+            .await
+            .unwrap();
+        let scope = inbox_messages::Scope {
+            user_id: owner,
+            chat: Some(("contact", ADA)),
+            since: None,
+        };
+        let kept = inbox_messages::find(&state.pool, scope, "A1")
+            .await
+            .unwrap()
+            .unwrap();
+        let mut body = open_body(&state.cipher, &kept).unwrap();
+        body.reactions = vec![
+            Reaction {
+                sender_jid: String::new(),
+                sender_number: None,
+                from_me: true,
+                emoji: "👍".to_owned(),
+            },
+            Reaction {
+                sender_jid: format!("{ADA}@s.whatsapp.net"),
+                sender_number: Some(ADA.to_owned()),
+                from_me: false,
+                emoji: "😂".to_owned(),
+            },
+        ];
+        let chat = (RecipientType::Contact, ADA);
+        let sealed = seal_body(&state.cipher, account.id, chat, "A1", &body).unwrap();
+        let terms = terms::of_body(&state.cipher, account.id, &body);
+        inbox_messages::replace_body(&state.pool, &kept, &sealed, &terms)
+            .await
+            .unwrap();
+
+        let page = read_messages(&state, &caller, read(ADA, None, None))
+            .await
+            .unwrap();
+        let reactions = &page.messages[0].reactions;
+        assert_eq!(reactions.len(), 2);
+        assert_eq!(reactions[0].emoji, "👍");
+        assert!(reactions[0].owner);
+        assert_eq!(reactions[1].emoji, "😂");
+        assert_eq!(reactions[1].name.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(reactions[1].number.as_deref(), Some(ADA));
+        assert!(!reactions[1].owner);
+    }
+
     #[sqlx::test]
     async fn a_tag_names_who_it_tags_and_whether_that_is_the_owner(pool: PgPool) {
         const OWN: &str = "8801700000005";
@@ -3086,6 +3244,7 @@ mod reading {
             ],
             edited: false,
             media: None,
+            reactions: Vec::new(),
         };
         let chat = (RecipientType::Group, GROUP);
         let sealed = seal_body(&state.cipher, account.id, chat, "G1", &body).unwrap();
@@ -3381,6 +3540,7 @@ mod files {
             mentions: Vec::new(),
             edited: false,
             media: media.map(Box::new),
+            reactions: Vec::new(),
         };
         let chat = (RecipientType::Contact, ADA);
         let sealed = seal_body(&state.cipher, account.id, chat, id, &body).unwrap();

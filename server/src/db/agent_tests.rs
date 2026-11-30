@@ -61,6 +61,7 @@ async fn deliver(pool: &PgPool, owner: Uuid, connection: Option<Uuid>, to: &str)
             recipient: to,
             recipient_name: None,
             body: "hello",
+            react_to: None,
         },
     )
     .await

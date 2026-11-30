@@ -117,6 +117,7 @@ pub async fn send_now(
             recipient: &recipient,
             recipient_name,
             body: &body,
+            react_to: None,
         },
     )
     .await?;

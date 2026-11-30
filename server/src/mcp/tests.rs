@@ -895,6 +895,7 @@ async fn a_key_never_reaches_another_accounts_data(pool: PgPool) {
             recipient: BLOCKED,
             recipient_name: None,
             body: "Grace's message",
+            react_to: None,
         },
     )
     .await

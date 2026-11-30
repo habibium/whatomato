@@ -68,6 +68,7 @@ mod tests {
             mentions: Vec::new(),
             edited: false,
             media: None,
+            reactions: Vec::new(),
         }
     }
 

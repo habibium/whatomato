@@ -218,6 +218,10 @@ const fn describe(approval: &Approval) -> &'static str {
             "The owner approved it, so the scheduled message is changed. The owner may have edited \
              the text."
         }
+        (ApprovalStatus::Approved, ApprovalKind::React) => {
+            "The owner approved it, so the reaction joined the queue; `delivery` says whether it \
+             went out."
+        }
         (ApprovalStatus::Rejected, _) => "The owner rejected it, so nothing happened.",
         (ApprovalStatus::Expired, _) => {
             "Nobody answered within 24 hours, so it expired and nothing happened."

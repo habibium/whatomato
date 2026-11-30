@@ -220,7 +220,13 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(
           />
         ) : null}
 
-        {request ? (
+        {request?.reacts_to ? (
+          <ReactionWords
+            emoji={request.body}
+            message={request.reacts_to}
+            who={who}
+          />
+        ) : request ? (
           draft === null ? (
             <RevealedText revealed={revealed} />
           ) : (
@@ -287,13 +293,15 @@ export const ApprovalCard = forwardRef<HTMLElement, ApprovalCardProps>(
           {request && approval.can_approve ? (
             draft === null ? (
               <>
-                <Button
-                  label="Edit"
-                  aria-label={`Edit the message to ${who}`}
-                  variant="secondary"
-                  isDisabled={busy !== null}
-                  clickAction={() => setDraft(body)}
-                />
+                {request.reacts_to ? null : (
+                  <Button
+                    label="Edit"
+                    aria-label={`Edit the message to ${who}`}
+                    variant="secondary"
+                    isDisabled={busy !== null}
+                    clickAction={() => setDraft(body)}
+                  />
+                )}
                 <Button
                   label="Approve"
                   aria-label={`Approve: ${KIND_LABELS[approval.kind].toLowerCase()} to ${who}`}
@@ -375,10 +383,58 @@ function ScheduleWords({
   )
 }
 
+type ReactedMessage = components['schemas']['ReactedMessage']
+
+const MESSAGE_KINDS: Record<ReactedMessage['kind'], string> = {
+  text: 'A message',
+  image: 'A picture',
+  video: 'A video',
+  audio: 'A voice note',
+  document: 'A file',
+  sticker: 'A sticker',
+  location: 'A location',
+  contact: 'A contact',
+  poll: 'A poll',
+}
+
+/** The emoji, and the message it's for, as the agent saw it when it asked. */
+function ReactionWords({
+  emoji,
+  message,
+  who,
+}: {
+  emoji: string
+  message: ReactedMessage
+  who: string
+}) {
+  const author = message.from_me
+    ? 'you'
+    : (message.sender_name ??
+      (message.sender_number ? formatPhoneNumber(message.sender_number) : who))
+  return (
+    <VStack gap={2}>
+      <Text weight="medium">
+        {emoji
+          ? `React with ${emoji} to this message`
+          : 'Take back your reaction to this message'}
+      </Text>
+      <VStack gap={1}>
+        <Text type="supporting" color="secondary">
+          {MESSAGE_KINDS[message.kind]} from {author}{' '}
+          {formatWhenInSentence(message.sent_at)}
+        </Text>
+        {message.text ? <Text>{message.text}</Text> : null}
+      </VStack>
+    </VStack>
+  )
+}
+
 function decidedMessage(approval: AgentApproval, who: string) {
   if (approval.status === 'rejected') return `Rejected. Nothing goes to ${who}.`
   if (approval.kind === 'send')
     return `Approved. The message to ${who} is on its way.`
+  if (approval.kind === 'react')
+    return `Approved. The reaction is on its way to ${who}.`
   return approval.kind === 'schedule_create'
     ? `Approved. The message to ${who} is scheduled.`
     : `Approved. The scheduled message to ${who} is changed.`

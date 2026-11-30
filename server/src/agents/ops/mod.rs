@@ -12,6 +12,7 @@ pub mod approvals;
 pub mod attachments;
 mod fetch;
 pub mod inbox;
+pub mod reactions;
 pub mod review;
 pub mod schedules;
 pub mod sends;

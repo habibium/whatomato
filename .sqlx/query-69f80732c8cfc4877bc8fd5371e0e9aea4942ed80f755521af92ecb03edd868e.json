@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE deliveries SET status = 'sending', attempts = attempts + 1\n           WHERE id IN (\n               SELECT DISTINCT ON (user_id) id FROM deliveries\n               WHERE status = 'pending' AND next_attempt_at <= now() AND user_id <> ALL($1)\n               ORDER BY user_id, next_attempt_at, created_at\n           )\n           RETURNING id, user_id, connection_id,\n               recipient_type AS \"recipient_type: RecipientType\", recipient, body, reply_to,\n               mentions, file_id, attempts",
+  "query": "UPDATE deliveries SET status = 'sending', attempts = attempts + 1\n           WHERE id IN (\n               SELECT DISTINCT ON (user_id) id FROM deliveries\n               WHERE status = 'pending' AND next_attempt_at <= now() AND user_id <> ALL($1)\n               ORDER BY user_id, next_attempt_at, created_at\n           )\n           RETURNING id, user_id, connection_id,\n               recipient_type AS \"recipient_type: RecipientType\", recipient, body, reply_to,\n               mentions, react_to, file_id, attempts",
   "describe": {
     "columns": [
       {
@@ -93,6 +93,17 @@
       },
       {
         "ordinal": 8,
+        "name": "react_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "deliveries",
+            "name": "react_to"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
         "name": "file_id",
         "type_info": "Uuid",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "attempts",
         "type_info": "Int4",
         "origin": {
@@ -129,8 +140,9 @@
       true,
       false,
       true,
+      true,
       false
     ]
   },
-  "hash": "5934a7ad29dc00882034ea4599085dbd31cffc7de87c6aed52c5c430f240c3b9"
+  "hash": "69f80732c8cfc4877bc8fd5371e0e9aea4942ed80f755521af92ecb03edd868e"
 }

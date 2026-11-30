@@ -224,7 +224,13 @@ function DeliveryRow({ delivery }: { delivery: Delivery }) {
               </Text>
             </HStack>
           ) : null}
-          {delivery.body ? (
+          {delivery.reaction ? (
+            <Text color="secondary" maxLines={1}>
+              {delivery.body
+                ? `Reacted with ${delivery.body}`
+                : 'Took back a reaction'}
+            </Text>
+          ) : delivery.body ? (
             <Text color="secondary" maxLines={1}>
               {delivery.body}
             </Text>
