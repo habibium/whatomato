@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0] - 2026-11-30
+
+### Features
+
+- Agents see who reacted to a message, and react to one with react_to_message (bfa06c3)
+
+### Documentation
+
+- Reading chats, approvals, MCP tools and limits cover reactions (b47fbcf)
 ## [0.6.0] - 2026-11-29
 
 ### Features
