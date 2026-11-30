@@ -121,6 +121,7 @@ export default defineConfig({
           label: 'Agents',
           items: [
             'agents/overview',
+            'agents/whatsapp-mcp',
             'agents/connect',
             'agents/permissions',
             'agents/approvals',
