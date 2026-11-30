@@ -6110,6 +6110,7 @@
       },
       "Kind": {
         "type": "string",
+        "description": "The kind of a message.",
         "enum": [
           "text",
           "image",

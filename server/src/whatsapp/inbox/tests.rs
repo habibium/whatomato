@@ -14,8 +14,8 @@ use whatsapp_rust::{
 };
 
 use super::{
-    Body, Change, Chat, Content, Feed, History, Kind, Reaction, Readers, WINDOW_DAYS, apply,
-    content_of, open_body, sweep, terms,
+    Body, Change, Chat, Feed, History, Kind, Reaction, Readers, WINDOW_DAYS, apply, open_body,
+    sweep, terms,
 };
 use crate::{
     agents::{
@@ -89,24 +89,6 @@ fn direct(from: &str, id: &str, message: wa::Message) -> InboundMessage {
     info.push_name = "Ada L.".into();
     info.timestamp = whatsapp_rust::Timestamp::from_millis(Utc::now().timestamp_millis()).unwrap();
     inbound(info, message)
-}
-
-fn protocol(
-    kind: wa::message::protocol_message::Type,
-    target: &str,
-    edited: Option<wa::Message>,
-) -> wa::Message {
-    let mut key = wa::MessageKey::default();
-    key.id = Some(target.to_owned());
-    let mut protocol = wa::message::ProtocolMessage::default();
-    protocol.r#type = Some(kind);
-    protocol.key = MessageField::some(key);
-    if let Some(edited) = edited {
-        protocol.edited_message = MessageField::some(edited);
-    }
-    let mut message = wa::Message::default();
-    message.protocol_message = MessageField::some(protocol);
-    message
 }
 
 fn reacting(target: &str, emoji: &str) -> wa::Message {
@@ -287,114 +269,6 @@ fn statuses_and_channels_are_not_chats() {
     assert!(
         feed.captured(&direct(BOB, "B1", wa::Message::text("Hi")))
             .is_some()
-    );
-}
-
-#[test]
-fn reads_what_a_message_holds() {
-    use wa::message::protocol_message::Type;
-
-    let text = |text: &str, reply_to: Option<&str>| Content::Message {
-        kind: Kind::Text,
-        text: Some(text.to_owned()),
-        file_name: None,
-        reply_to: reply_to.map(str::to_owned),
-        mentions: Vec::new(),
-        media: None,
-    };
-    assert_eq!(
-        content_of(&wa::Message::text("  Hello  ")),
-        text("Hello", None)
-    );
-
-    let mut context = wa::ContextInfo::default();
-    context.stanza_id = Some("Q1".to_owned());
-    assert_eq!(
-        content_of(&wa::Message::text_with_context("Yes", context)),
-        text("Yes", Some("Q1"))
-    );
-
-    let mut context = wa::ContextInfo::default();
-    context.mentioned_jid = vec!["111@lid".to_owned(), format!("{BOB}@s.whatsapp.net")];
-    assert_eq!(
-        content_of(&wa::Message::text_with_context(
-            "@111 and @bob, look",
-            context
-        )),
-        Content::Message {
-            kind: Kind::Text,
-            text: Some("@111 and @bob, look".to_owned()),
-            file_name: None,
-            reply_to: None,
-            mentions: vec!["111@lid".to_owned(), format!("{BOB}@s.whatsapp.net")],
-            media: None,
-        }
-    );
-
-    let mut image = wa::message::ImageMessage::default();
-    image.caption = Some("The receipt".to_owned());
-    let mut picture = wa::Message::default();
-    picture.image_message = MessageField::some(image.clone());
-    assert_eq!(
-        content_of(&picture),
-        Content::Message {
-            kind: Kind::Image,
-            text: Some("The receipt".to_owned()),
-            file_name: None,
-            reply_to: None,
-            mentions: Vec::new(),
-            media: None,
-        }
-    );
-
-    // A captioned picture that answers a message and tags someone carries both on the picture
-    let mut answering = image.clone();
-    let mut context = wa::ContextInfo::default();
-    context.stanza_id = Some("Q2".to_owned());
-    context.mentioned_jid = vec!["111@lid".to_owned()];
-    answering.context_info = MessageField::some(context);
-    let mut reply = wa::Message::default();
-    reply.image_message = MessageField::some(answering);
-    assert!(matches!(
-        content_of(&reply),
-        Content::Message { reply_to: Some(id), mentions, .. } if id == "Q2" && mentions == ["111@lid"]
-    ));
-
-    let mut document = wa::message::DocumentMessage::default();
-    document.file_name = Some("invoice.pdf".to_owned());
-    let mut file = wa::Message::default();
-    file.document_message = MessageField::some(document);
-    assert!(matches!(
-        content_of(&file),
-        Content::Message { kind: Kind::Document, file_name: Some(name), .. } if name == "invoice.pdf"
-    ));
-
-    // View-once pictures are never kept
-    image.view_once = Some(true);
-    let mut once = wa::Message::default();
-    once.image_message = MessageField::some(image);
-    assert_eq!(content_of(&once), Content::Nothing);
-
-    assert_eq!(content_of(&wa::Message::default()), Content::Nothing);
-
-    assert_eq!(
-        content_of(&protocol(Type::REVOKE, "A1", None)),
-        Content::Revoke {
-            message_id: "A1".to_owned()
-        }
-    );
-    let edit = protocol(
-        Type::MESSAGE_EDIT,
-        "A1",
-        Some(wa::Message::text("Hello there")),
-    );
-    assert_eq!(
-        content_of(&edit),
-        Content::Edit {
-            message_id: "A1".to_owned(),
-            text: Some("Hello there".to_owned()),
-            mentions: Vec::new(),
-        }
     );
 }
 
@@ -687,82 +561,6 @@ async fn readers_come_from_the_connections_that_read(pool: PgPool) {
     assert!(!readers.keeps(Uuid::new_v4(), RecipientType::Contact, ADA));
 }
 
-#[test]
-fn a_reply_quotes_the_kept_message() {
-    use crate::whatsapp::supervisor::{Quote, text_message};
-
-    let chat = Jid::pn(ADA);
-    let quote = Quote {
-        message_id: "A1".to_owned(),
-        sender_jid: "99887766@lid".to_owned(),
-        text: Some("Can we meet at 5?".to_owned()),
-    };
-    let reply = text_message(
-        &chat,
-        "Yes, see you then".to_owned(),
-        Some(quote),
-        Vec::new(),
-    );
-    let text = reply.extended_text_message.as_option().unwrap();
-    assert_eq!(text.text.as_deref(), Some("Yes, see you then"));
-    let context = text.context_info.as_option().unwrap();
-    assert_eq!(context.stanza_id.as_deref(), Some("A1"));
-    assert_eq!(context.participant.as_deref(), Some("99887766@lid"));
-    assert_eq!(context.remote_jid, None);
-    let quoted = context.quoted_message.as_option().unwrap();
-    assert_eq!(quoted.conversation.as_deref(), Some("Can we meet at 5?"));
-
-    let plain = text_message(&chat, "Hello".to_owned(), None, Vec::new());
-    assert_eq!(plain.conversation.as_deref(), Some("Hello"));
-    // A sender that can't be addressed leaves an ordinary message rather than a failed send
-    let unaddressed = Quote {
-        message_id: "A1".to_owned(),
-        sender_jid: String::new(),
-        text: None,
-    };
-    let fallback = text_message(&chat, "Hello".to_owned(), Some(unaddressed), Vec::new());
-    assert_eq!(fallback.conversation.as_deref(), Some("Hello"));
-}
-
-#[test]
-fn a_tag_goes_in_the_message_s_mentions() {
-    use crate::whatsapp::supervisor::{Quote, text_message};
-
-    let group: Jid = GROUP.parse().unwrap();
-    let tagging = text_message(
-        &group,
-        "@111 can you check?".to_owned(),
-        None,
-        vec!["111@lid".to_owned()],
-    );
-    let text = tagging.extended_text_message.as_option().unwrap();
-    assert_eq!(text.text.as_deref(), Some("@111 can you check?"));
-    let context = text.context_info.as_option().unwrap();
-    assert_eq!(context.mentioned_jid, ["111@lid"]);
-    assert_eq!(context.stanza_id, None);
-
-    // Answering someone else's message and tagging them
-    let quote = Quote {
-        message_id: "G1".to_owned(),
-        sender_jid: "111@lid".to_owned(),
-        text: Some("Who has the file?".to_owned()),
-    };
-    let answer = text_message(
-        &group,
-        "@111 I do".to_owned(),
-        Some(quote),
-        vec!["111@lid".to_owned()],
-    );
-    let context = answer
-        .extended_text_message
-        .as_option()
-        .and_then(|text| text.context_info.as_option())
-        .unwrap();
-    assert_eq!(context.stanza_id.as_deref(), Some("G1"));
-    assert_eq!(context.participant.as_deref(), Some("111@lid"));
-    assert_eq!(context.mentioned_jid, ["111@lid"]);
-}
-
 #[sqlx::test]
 async fn what_this_device_sends_is_handed_over_as_the_owners_message(pool: PgPool) {
     let (changes, mut incoming) = mpsc::unbounded_channel();
@@ -873,51 +671,6 @@ async fn a_sender_without_a_number_gets_one_from_the_chat_or_the_address_book(po
         .unwrap();
     run(unnumbered(Chat::Group(GROUP.to_owned()), "G2")).await;
     assert_eq!(number_of("group", GROUP, "G2").await.as_deref(), Some(BOB));
-}
-
-#[test]
-fn a_reaction_names_the_message_it_is_for() {
-    let mut reaction = wa::Message::default();
-    reaction.reaction_message = MessageField::some(wa::message::ReactionMessage::default());
-    assert_eq!(content_of(&reaction), Content::Nothing);
-    assert_eq!(
-        content_of(&reacting("A1", "👍")),
-        Content::Reaction {
-            message_id: "A1".to_owned(),
-            emoji: "👍".to_owned(),
-        }
-    );
-}
-
-#[test]
-fn each_person_keeps_one_reaction_and_an_empty_one_takes_it_back() {
-    let Change::Arrived { mut body, .. } = arrived(Chat::Number(ADA.to_owned()), "A1", "Hi") else {
-        unreachable!();
-    };
-    body.react(someone("111@lid", "👍"));
-    body.react(someone("222@lid", "😂"));
-    // A new reaction from the same person replaces theirs, and comes first
-    body.react(someone("111@lid", "❤️"));
-    let mine = Reaction {
-        sender_jid: String::new(),
-        sender_number: None,
-        from_me: true,
-        emoji: "🙏".to_owned(),
-    };
-    body.react(mine.clone());
-    let emoji: Vec<&str> = body
-        .reactions
-        .iter()
-        .map(|kept| kept.emoji.as_str())
-        .collect();
-    assert_eq!(emoji, ["🙏", "❤️", "😂"]);
-
-    body.react(Reaction {
-        emoji: String::new(),
-        ..mine
-    });
-    body.react(someone("222@lid", ""));
-    assert_eq!(body.reactions, [someone("111@lid", "❤️")]);
 }
 
 #[test]

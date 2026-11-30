@@ -8,19 +8,17 @@ use std::{
 };
 
 use chrono::{DateTime, TimeDelta, Utc};
-use schemars::JsonSchema;
+pub(super) use message::Chat;
+pub use message::{Kind, Reaction};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tokio::sync::{Notify, mpsc};
 use utoipa::ToSchema;
 use uuid::Uuid;
+use whatsapp_core::message::{self, Live, Record, chat_of_jid, read_live};
 use whatsapp_rust::{
-    Server,
-    prelude::{Event as LibraryEvent, EventHandler, EventInterest, EventKind, Jid, wa},
-    wacore::{
-        proto_helpers::MessageExt,
-        types::{events::InboundMessage, message::MessageSource},
-    },
+    prelude::{Event as LibraryEvent, EventHandler, EventInterest, EventKind, Jid},
+    wacore::types::events::InboundMessage,
 };
 
 use super::media::MediaRef;
@@ -92,20 +90,6 @@ impl History {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Text,
-    Image,
-    Video,
-    Audio,
-    Document,
-    Sticker,
-    Location,
-    Contact,
-    Poll,
-}
-
 /// The sealed part of a kept message
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
@@ -133,36 +117,28 @@ pub struct Body {
     pub reactions: Vec<Reaction>,
 }
 
-/// Someone's reaction to a kept message
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Reaction {
-    /// As WhatsApp addressed whoever reacted; empty for the owner
-    pub sender_jid: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sender_number: Option<String>,
-    #[serde(default)]
-    pub from_me: bool,
-    pub emoji: String,
+impl From<Record> for Body {
+    fn from(record: Record) -> Self {
+        Self {
+            sender_jid: record.sender_jid,
+            sender_number: record.sender_number,
+            sender_name: record.sender_name,
+            kind: record.kind,
+            text: record.text,
+            file_name: record.file_name,
+            reply_to: record.reply_to,
+            mentions: record.mentions,
+            edited: record.edited,
+            media: record.media,
+            reactions: record.reactions,
+        }
+    }
 }
-
-/// Reactions one message keeps at most; a busy group's oldest go first
-const REACTIONS_MAX: usize = 256;
 
 impl Body {
     /// Puts `reaction` in place of the same person's earlier one; an empty emoji takes theirs back
     pub(super) fn react(&mut self, reaction: Reaction) {
-        let same = |kept: &Reaction| {
-            if reaction.from_me || kept.from_me {
-                return reaction.from_me == kept.from_me;
-            }
-            kept.sender_jid == reaction.sender_jid
-                || (kept.sender_number.is_some() && kept.sender_number == reaction.sender_number)
-        };
-        self.reactions.retain(|kept| !same(kept));
-        if !reaction.emoji.is_empty() {
-            self.reactions.insert(0, reaction);
-            self.reactions.truncate(REACTIONS_MAX);
-        }
+        message::apply_reaction(&mut self.reactions, reaction);
     }
 
     /// A text the owner sent from this device
@@ -315,15 +291,6 @@ impl Readers {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Policies { grants, histories };
         Ok(())
     }
-}
-
-/// A chat as a message names it
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Chat {
-    Group(String),
-    Number(String),
-    /// A direct chat whose number the message didn't carry; the address book may know it
-    Lid(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -493,53 +460,26 @@ impl Feed {
     }
 
     fn captured(&self, message: &InboundMessage) -> Option<Change> {
-        let info = &message.info;
-        let chat = chat_of(&info.source)?;
+        let (chat, live) = read_live(message)?;
         if !self.kept(&chat) {
             return None;
         }
-        Some(match content_of(&message.message) {
-            Content::Message {
-                kind,
-                text,
-                file_name,
-                reply_to,
-                mentions,
-                media,
-            } => {
-                let source = &info.source;
-                let number = |jid: &Jid| jid.server.is_pn_family().then(|| jid.user.to_string());
-                let sender_number = number(&source.sender)
-                    .or_else(|| source.sender_alt.as_ref().and_then(number))
-                    .filter(|_| !source.is_from_me);
-                let name = info.push_name.trim();
-                let sent_at = DateTime::from_timestamp_millis(info.timestamp.as_millis())?;
-                Change::Arrived {
-                    chat,
-                    message_id: info.id.to_string(),
-                    from_me: source.is_from_me,
-                    sent_at,
-                    expires_at: message
-                        .ephemeral_expiration
-                        .filter(|seconds| *seconds > 0)
-                        .map(|seconds| sent_at + TimeDelta::seconds(i64::from(seconds))),
-                    body: Body {
-                        sender_jid: source.sender.to_non_ad().to_string(),
-                        sender_number,
-                        sender_name: (!name.is_empty() && !source.is_from_me)
-                            .then(|| name.to_owned()),
-                        kind,
-                        text,
-                        file_name,
-                        reply_to,
-                        mentions,
-                        edited: false,
-                        media,
-                        reactions: Vec::new(),
-                    },
-                }
-            }
-            Content::Edit {
+        Some(match live {
+            Live::Arrived {
+                message_id,
+                from_me,
+                sent_at,
+                expires_at,
+                record,
+            } => Change::Arrived {
+                chat,
+                message_id,
+                from_me,
+                sent_at,
+                expires_at,
+                body: record.into(),
+            },
+            Live::Edited {
                 message_id,
                 text,
                 mentions,
@@ -549,28 +489,15 @@ impl Feed {
                 text,
                 mentions,
             },
-            Content::Reaction { message_id, emoji } => {
-                let source = &info.source;
-                let number = |jid: &Jid| jid.server.is_pn_family().then(|| jid.user.to_string());
-                Change::Reacted {
-                    chat,
-                    message_id,
-                    reaction: Reaction {
-                        sender_jid: if source.is_from_me {
-                            String::new()
-                        } else {
-                            source.sender.to_non_ad().to_string()
-                        },
-                        sender_number: number(&source.sender)
-                            .or_else(|| source.sender_alt.as_ref().and_then(number))
-                            .filter(|_| !source.is_from_me),
-                        from_me: source.is_from_me,
-                        emoji,
-                    },
-                }
-            }
-            Content::Revoke { message_id } => Change::Removed { chat, message_id },
-            Content::Nothing => return None,
+            Live::Reacted {
+                message_id,
+                reaction,
+            } => Change::Reacted {
+                chat,
+                message_id,
+                reaction,
+            },
+            Live::Removed { message_id } => Change::Removed { chat, message_id },
         })
     }
 
@@ -625,168 +552,6 @@ impl EventHandler for Feed {
             EventKind::DeleteMessageForMeUpdate,
         ])
     }
-}
-
-pub(super) fn chat_of_jid(jid: &Jid) -> Option<Chat> {
-    if jid.server == Server::Group {
-        Some(Chat::Group(jid.to_non_ad().to_string()))
-    } else if jid.server.is_pn_family() {
-        Some(Chat::Number(jid.user.to_string()))
-    } else if jid.server.is_lid_family() {
-        Some(Chat::Lid(jid.user.to_string()))
-    } else {
-        // Statuses, channels and broadcast lists aren't chats
-        None
-    }
-}
-
-fn chat_of(source: &MessageSource) -> Option<Chat> {
-    match chat_of_jid(&source.chat)? {
-        Chat::Lid(lid) => {
-            // The other person's number, when the message carried it beside their LID
-            let other = if source.is_from_me {
-                source.recipient_alt.as_ref()
-            } else {
-                source.sender_alt.as_ref()
-            };
-            Some(
-                other
-                    .filter(|jid| jid.server.is_pn_family())
-                    .map_or(Chat::Lid(lid), |jid| Chat::Number(jid.user.to_string())),
-            )
-        }
-        chat => Some(chat),
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Content {
-    Message {
-        kind: Kind,
-        text: Option<String>,
-        file_name: Option<String>,
-        reply_to: Option<String>,
-        mentions: Vec<String>,
-        media: Option<Box<MediaRef>>,
-    },
-    Edit {
-        message_id: String,
-        text: Option<String>,
-        mentions: Vec<String>,
-    },
-    Revoke {
-        message_id: String,
-    },
-    /// A reaction to `message_id`; an empty emoji takes one back
-    Reaction {
-        message_id: String,
-        emoji: String,
-    },
-    /// View-once messages, and what WhatsApp sends for its own bookkeeping
-    Nothing,
-}
-
-pub(super) fn content_of(message: &wa::Message) -> Content {
-    use wa::message::protocol_message::Type;
-
-    if message.is_view_once() {
-        return Content::Nothing;
-    }
-    let base = message.get_base_message();
-    let filled = |text: Option<&str>| {
-        text.map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
-    if let Some(protocol) = base.protocol_message.as_option() {
-        let target = protocol
-            .key
-            .as_option()
-            .and_then(|key| key.id.clone())
-            .filter(|id| !id.is_empty());
-        return match target {
-            Some(message_id) if protocol.r#type == Some(Type::REVOKE) => {
-                Content::Revoke { message_id }
-            }
-            Some(message_id) if protocol.r#type == Some(Type::MESSAGE_EDIT) => {
-                let edited = protocol.edited_message.as_option();
-                Content::Edit {
-                    message_id,
-                    text: edited.and_then(|edited| {
-                        filled(edited.text_content().or_else(|| edited.get_caption()))
-                    }),
-                    mentions: mentions_of(edited.and_then(MessageExt::context_info)),
-                }
-            }
-            _ => Content::Nothing,
-        };
-    }
-    if let Some(reaction) = base.reaction_message.as_option() {
-        let target = reaction
-            .key
-            .as_option()
-            .and_then(|key| key.id.clone())
-            .filter(|id| !id.is_empty());
-        return target.map_or(Content::Nothing, |message_id| Content::Reaction {
-            message_id,
-            emoji: reaction.text.as_deref().map_or("", str::trim).to_owned(),
-        });
-    }
-
-    let text = filled(base.text_content().or_else(|| base.get_caption()));
-    let mut file_name = None;
-    let kind = if base.image_message.as_option().is_some() {
-        Kind::Image
-    } else if base.video_message.as_option().is_some() {
-        Kind::Video
-    } else if base.audio_message.as_option().is_some() {
-        Kind::Audio
-    } else if let Some(document) = base.document_message.as_option() {
-        file_name = filled(document.file_name.as_deref());
-        Kind::Document
-    } else if base.sticker_message.as_option().is_some() {
-        Kind::Sticker
-    } else if base.location_message.as_option().is_some()
-        || base.live_location_message.as_option().is_some()
-    {
-        Kind::Location
-    } else if base.contact_message.as_option().is_some()
-        || base.contacts_array_message.as_option().is_some()
-    {
-        Kind::Contact
-    } else if base.poll_creation_message.as_option().is_some()
-        || base.poll_creation_message_v3.as_option().is_some()
-    {
-        Kind::Poll
-    } else if text.is_some() {
-        Kind::Text
-    } else {
-        return Content::Nothing;
-    };
-    // A caption carries its context on the picture or file, not on a text
-    let context = base.context_info();
-    let reply_to = context
-        .and_then(|context| context.stanza_id.clone())
-        .filter(|id| !id.is_empty());
-    Content::Message {
-        kind,
-        text,
-        file_name,
-        reply_to,
-        mentions: mentions_of(context),
-        media: MediaRef::of(base).map(Box::new),
-    }
-}
-
-fn mentions_of(context: Option<&wa::ContextInfo>) -> Vec<String> {
-    context.map_or_else(Vec::new, |context| {
-        context
-            .mentioned_jid
-            .iter()
-            .filter(|jid| !jid.is_empty())
-            .cloned()
-            .collect()
-    })
 }
 
 async fn write(

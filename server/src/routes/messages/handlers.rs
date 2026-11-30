@@ -27,7 +27,7 @@ use crate::{
         variables,
     },
     state::AppState,
-    whatsapp::supervisor::SendFailure,
+    whatsapp::supervisor::failure_for_status,
 };
 
 /// Enough to see a sun schedule move from day to day
@@ -86,7 +86,7 @@ pub async fn send_now(
     ValidatedJson(input): ValidatedJson<SendNowRequest>,
 ) -> Result<(StatusCode, Json<SendNowResponse>), AppError> {
     let user_id = session.user.id;
-    if let Some(failure) = SendFailure::for_status(&state.whatsapp.status(user_id)) {
+    if let Some(failure) = failure_for_status(&state.whatsapp.status(user_id)) {
         return Err(AppError::Conflict(failure.unavailable()));
     }
     let recipient = normalized_recipient(input.recipient_type, &input.recipient);

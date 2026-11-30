@@ -2,13 +2,14 @@
 //! and the user's commands through [`status::next`], and carries out the effects in order.
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, PoisonError, RwLock},
     time::Duration,
 };
 
-use anyhow::{Context as _, anyhow};
+use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
+pub use media::Download;
+pub use send::{Extras, Quote, ReactTarget, Recipient, SendFailure};
 use sqlx::PgPool;
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -17,33 +18,28 @@ use tokio::{
 };
 use url::Url;
 use uuid::Uuid;
+use whatsapp_core::{
+    device::{self, HistoryRequest},
+    media::{self, fetch_media},
+    send::{self, Acks, react_and_confirm, send_and_confirm},
+};
 use whatsapp_rust::{
-    CacheConfig, DeregistrationSkipReason, MediaRetryResult, MediaReuploadRequest, MessageId,
-    MessageRef, MsgSecretPolicy, PresencePolicy, SendError, SendOptions, SendRequest, Server,
-    UploadOptions,
-    download::{ClientDownloadError, DownloadLimits},
+    CacheConfig, DeregistrationSkipReason, MsgSecretPolicy, PresencePolicy,
     http::{HttpClient, UreqHttpClient},
     pair_code::PairCodeOptions,
     prelude::{
-        Bot, BotHandle, Client, DeregistrationOutcome, Event as LibraryEvent, EventKind, Jid, wa,
+        Bot, BotHandle, Client, DeregistrationOutcome, Event as LibraryEvent, EventKind, Jid,
     },
-    wacore::{
-        download::MediaDecryptionError,
-        proto_helpers::{MessageBuilderExt, build_quote_context_with_info, build_reaction_message},
-        store::{DevicePropsOverride, device::default_history_sync_config},
-        types::message::AddressingMode,
-    },
+    wacore::store::DevicePropsOverride,
 };
 
 use super::{
     alerts,
     contacts::{self, Changes, Feed},
-    inbox::{Body, History, Inbox, Kind},
-    media::{FILE_MAX, FileGone, FileKind, MediaRef, OutgoingFile, file_message},
+    inbox::{Body, History, Inbox},
     pictures::{Image, Pictures},
     status::{self, Alert, Code, Effect, Event, Method, Refused, Status, StopReason},
     store::PgStore,
-    tags,
 };
 use crate::{
     crypto::Cipher,
@@ -53,9 +49,6 @@ use crate::{
 
 /// Shown on the phone as "Google Chrome (Whatomato)" after QR linking
 const DEVICE_NAME: &str = "Whatomato";
-/// How far back a full sync asks for when the owner keeps everything; phones seem to stop near 3
-/// years, and asking for more does no harm
-const FULL_SYNC_DAYS_MAX: u32 = 3650;
 /// How long linking may take either way; QR codes alone run out after about 160 seconds
 const PAIRING_LIMIT: Duration = Duration::from_mins(5);
 /// A graceful stop flushes the device and pending writes; past this the client is aborted
@@ -73,12 +66,8 @@ enum Online {
 }
 const FIRST_RESTART_DELAY: Duration = Duration::from_secs(5);
 const MAX_RESTART_DELAY: Duration = Duration::from_mins(10);
-/// For listing groups and sending through a connected client
+/// For listing groups, a test message, and waiting on a download
 const REQUEST_LIMIT: Duration = Duration::from_secs(30);
-/// From handing a message to the library to WhatsApp acknowledging it
-const SEND_LIMIT: Duration = Duration::from_secs(20);
-/// Taking a file of up to 16 MB to WhatsApp's servers
-const UPLOAD_LIMIT: Duration = Duration::from_secs(120);
 const TEST_MESSAGE: &str = "Whatomato test: your WhatsApp is linked. You can delete this.";
 /// Upstream's `manual_presence` example found a daily window this long clears the stale activity and
 /// expiry warning a never-online device shows on the phone; it's empirical, not a WhatsApp rule
@@ -164,138 +153,16 @@ pub struct Group {
     pub name: String,
 }
 
-/// The message a reply quotes
-#[derive(Debug)]
-pub struct Quote {
-    pub message_id: String,
-    /// As WhatsApp addressed whoever wrote it
-    pub sender_jid: String,
-    pub text: Option<String>,
-}
-
-/// What a text carries beside its body
-#[derive(Debug, Default)]
-pub struct Extras {
-    pub quote: Option<Quote>,
-    /// The numbers it tags, each written as `@number` in the body
-    pub mentions: Vec<String>,
-    /// A picture or file the body is the caption of
-    pub file: Option<OutgoingFile>,
-}
-
-/// Where a message goes
-#[derive(Debug)]
-pub enum Recipient {
-    /// A phone number's digits
-    Number(String),
-    /// A phone number's digits, refused when WhatsApp has the person under another number
-    ExactNumber(String),
-    /// A group's id
-    Group(String),
-}
-
-/// Why a message didn't go out. The text shows in the delivery history, so it never carries the
-/// library's own errors, which name numbers.
-#[derive(Debug, thiserror::Error)]
-pub enum SendFailure {
-    #[error("WhatsApp wasn't connected")]
-    Offline,
-    #[error("WhatsApp couldn't take this message")]
-    Unreachable,
-    #[error("WhatsApp isn't linked")]
-    NotLinked,
-    #[error("WhatsApp is paused")]
-    Paused,
-    #[error("WhatsApp has stopped; reconnect it on the WhatsApp page")]
-    Stopped,
-    #[error("This number isn't on WhatsApp")]
-    NotOnWhatsApp,
-    #[error(
-        "Not sent: WhatsApp has this person under a different number than the one given. A message \
-         an agent sends goes only to a number written exactly as WhatsApp has it, so that the \
-         chat's rules apply. Check the number saved for this contact."
-    )]
-    OtherNumber,
-    #[error("WhatsApp rejected this message (error {0})")]
-    Rejected(String),
-    #[error("WhatsApp didn't confirm this message, so it may or may not have gone out")]
-    Unconfirmed,
-    #[error("Its picture or file was no longer kept, so it wasn't sent")]
-    FileGone,
-    #[error("The message it reacts to is no longer kept, so it wasn't sent")]
-    TargetGone,
-    #[error("This message couldn't be sent")]
-    Failed,
-}
-
-impl SendFailure {
-    /// Whether another try could work, and can't repeat a message that went out
-    #[must_use]
-    pub const fn can_retry(&self) -> bool {
-        matches!(self, Self::Offline | Self::Unreachable)
-    }
-
-    /// The refusal for a send the account can't take on: the failures of [`Self::for_status`]
-    #[must_use]
-    pub const fn unavailable(&self) -> &'static str {
-        match self {
-            Self::Paused => "WhatsApp is paused",
-            Self::Stopped => "WhatsApp has stopped; reconnect it on the WhatsApp page",
-            _ => "WhatsApp isn't linked",
+/// Why an account in `status` can't send, if it's for the user to fix
+#[must_use]
+pub const fn failure_for_status(status: &Status) -> Option<SendFailure> {
+    match status {
+        Status::Connected { .. } | Status::Syncing { .. } | Status::Reconnecting { .. } => None,
+        Status::Paused { .. } => Some(SendFailure::Paused),
+        Status::Stopped { .. } => Some(SendFailure::Stopped),
+        Status::NotLinked | Status::LinkEnded(_) | Status::Pairing(_) => {
+            Some(SendFailure::NotLinked)
         }
-    }
-
-    /// Why an account in `status` can't send, if it's for the user to fix
-    #[must_use]
-    pub const fn for_status(status: &Status) -> Option<Self> {
-        match status {
-            Status::Connected { .. } | Status::Syncing { .. } | Status::Reconnecting { .. } => None,
-            Status::Paused { .. } => Some(Self::Paused),
-            Status::Stopped { .. } => Some(Self::Stopped),
-            Status::NotLinked | Status::LinkEnded(_) | Status::Pairing(_) => Some(Self::NotLinked),
-        }
-    }
-}
-
-/// Every error here means the message never reached the wire, so trying again can't repeat it
-impl From<SendError> for SendFailure {
-    fn from(error: SendError) -> Self {
-        match error {
-            SendError::Client(_) | SendError::NotLoggedIn => Self::Offline,
-            SendError::Iq(_)
-            | SendError::NoRecipientDevice(_)
-            | SendError::PrimaryDeviceRejected(_) => Self::Unreachable,
-            _ => Self::Failed,
-        }
-    }
-}
-
-/// Sends waiting for WhatsApp's acknowledgement, by message id. `send` returning `Ok` proves nothing:
-/// the library resolves it even for a send WhatsApp goes on to reject.
-#[derive(Clone, Default)]
-struct Acks(Arc<Mutex<HashMap<String, oneshot::Sender<Option<String>>>>>);
-
-impl Acks {
-    /// Resolves with WhatsApp's error code, if it rejected the message
-    fn expect(&self, id: &str) -> oneshot::Receiver<Option<String>> {
-        let (settle, settled) = oneshot::channel();
-        self.lock().insert(id.to_owned(), settle);
-        settled
-    }
-
-    fn settle(&self, id: &str, error: Option<String>) {
-        let waiting = self.lock().remove(id);
-        if let Some(waiting) = waiting {
-            let _ = waiting.send(error);
-        }
-    }
-
-    fn forget(&self, id: &str) {
-        self.lock().remove(id);
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<Option<String>>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -331,15 +198,6 @@ enum Command {
         oneshot::Sender<Result<(), SendFailure>>,
     ),
     Shutdown(oneshot::Sender<()>),
-}
-
-/// The kept message a reaction is for
-#[derive(Debug)]
-pub struct ReactTarget {
-    pub message_id: String,
-    pub from_me: bool,
-    /// As WhatsApp addressed whoever wrote it, which a group needs to tell whose it is
-    pub sender_jid: String,
 }
 
 impl Handle {
@@ -1216,8 +1074,7 @@ impl Supervisor {
         reply: oneshot::Sender<Result<(), SendFailure>>,
     ) {
         let Ok(client) = self.connected_client() else {
-            let failure =
-                SendFailure::for_status(&self.status.borrow()).unwrap_or(SendFailure::Offline);
+            let failure = failure_for_status(&self.status.borrow()).unwrap_or(SendFailure::Offline);
             let _ = reply.send(Err(failure));
             return;
         };
@@ -1254,8 +1111,7 @@ impl Supervisor {
         reply: oneshot::Sender<Result<(), SendFailure>>,
     ) {
         let Ok(client) = self.connected_client() else {
-            let failure =
-                SendFailure::for_status(&self.status.borrow()).unwrap_or(SendFailure::Offline);
+            let failure = failure_for_status(&self.status.borrow()).unwrap_or(SendFailure::Offline);
             let _ = reply.send(Err(failure));
             return;
         };
@@ -1272,324 +1128,6 @@ impl Supervisor {
                 });
             let _ = reply.send(sent);
         });
-    }
-}
-
-/// `body` as a text message, quoting `quote` when it has one that can be addressed
-pub(super) fn text_message(
-    chat: &Jid,
-    body: String,
-    quote: Option<Quote>,
-    mentions: Vec<String>,
-) -> wa::Message {
-    match reply_context(chat, quote, mentions) {
-        Some(context) => wa::Message::text_with_context(body, context),
-        None => wa::Message::text(body),
-    }
-}
-
-/// What a message quotes and whom it tags, as WhatsApp carries them; `None` for neither
-fn reply_context(
-    chat: &Jid,
-    quote: Option<Quote>,
-    mentions: Vec<String>,
-) -> Option<wa::ContextInfo> {
-    let mut context = quote.and_then(|quote| {
-        let sender = quote.sender_jid.parse::<Jid>().ok()?;
-        let quoted = wa::Message::text(quote.text.unwrap_or_default());
-        Some(build_quote_context_with_info(
-            quote.message_id,
-            &sender,
-            chat,
-            chat,
-            &quoted,
-        ))
-    });
-    if !mentions.is_empty() {
-        context
-            .get_or_insert_with(wa::ContextInfo::default)
-            .mentioned_jid = mentions;
-    }
-    context
-}
-
-/// A received picture or file to fetch, and the message it came in, which asking the phone for it
-/// again names
-pub struct Download {
-    pub kind: Kind,
-    pub media: MediaRef,
-    pub chat: Jid,
-    pub message_id: String,
-    /// Who wrote it, in a group
-    pub sender: Option<Jid>,
-    pub from_me: bool,
-}
-
-async fn fetch_media(client: &Client, download: Download) -> anyhow::Result<Vec<u8>> {
-    if download
-        .media
-        .file_length
-        .is_some_and(|length| length > FILE_MAX as u64)
-    {
-        anyhow::bail!("the file is larger than 16 MB");
-    }
-    let limits = DownloadLimits::new(FILE_MAX as u64 + 1024, FILE_MAX as u64);
-    let first = download
-        .media
-        .downloadable(download.kind)
-        .map_err(|problem| anyhow!(problem))?;
-    match client.download(&*first, limits).await {
-        Ok(bytes) => return Ok(bytes),
-        // A 403, 404 or 410: WhatsApp dropped the file, and the phone may upload it again
-        Err(ClientDownloadError::ReferenceRejected(_)) => {}
-        Err(failure) => return Err(failure.into()),
-    }
-    let key = download.media.key().context("the file's key is damaged")?;
-    let target = MessageRef::new(
-        &download.chat,
-        MessageId::new(&download.message_id)?,
-        download.sender.as_ref(),
-        download.from_me,
-    )?;
-    let request = MediaReuploadRequest {
-        target,
-        media_key: &key,
-    };
-    let direct_path = match client.media_reupload().request(&request).await {
-        // The phone may include the message secret; the file still opens with its media key.
-        Ok(MediaRetryResult::Success {
-            direct_path,
-            message_secret: _,
-        }) => direct_path,
-        Ok(_) => return Err(FileGone::NotOnPhone.into()),
-        Err(error) => return Err(FileGone::NoAnswer(error.to_string()).into()),
-    };
-    let mut media = download.media;
-    media.direct_path = direct_path;
-    let again = media
-        .downloadable(download.kind)
-        .map_err(|problem| anyhow!(problem))?;
-    client.download(&*again, limits).await.map_err(|failure| {
-        if fails_validation(&failure) {
-            FileGone::Rekeyed.into()
-        } else {
-            anyhow::Error::from(failure)
-        }
-    })
-}
-
-/// Whether the bytes came but didn't open with the key held, as when the phone re-encrypted them
-fn fails_validation(failure: &ClientDownloadError) -> bool {
-    std::iter::successors(
-        Some(failure as &(dyn std::error::Error + 'static)),
-        |error| error.source(),
-    )
-    .any(<dyn std::error::Error>::is::<MediaDecryptionError>)
-}
-
-/// A text WhatsApp took, as it went out
-struct Sent {
-    chat: Jid,
-    id: String,
-    text: String,
-    mentions: Vec<String>,
-    /// Text, or what its picture or file went as
-    kind: Kind,
-    file_name: Option<String>,
-    media: Option<Box<MediaRef>>,
-}
-
-/// The body and mentions in the form the chat knows the people tagged by
-async fn tagged(
-    client: &Client,
-    chat: &Jid,
-    body: String,
-    numbers: Vec<String>,
-) -> (String, Vec<String>) {
-    if numbers.is_empty() {
-        return (body, Vec::new());
-    }
-    let mut lids = HashMap::new();
-    if chat.server == Server::Group {
-        let asked = timeout(REQUEST_LIMIT, client.groups().fetch_metadata(chat)).await;
-        // Without the members, a tag by number still reaches the person
-        if let Ok(Ok(mut group)) = asked
-            && group.addressing_mode == AddressingMode::Lid
-        {
-            client
-                .groups()
-                .resolve_participant_addresses(&mut group)
-                .await;
-            lids = tags::lids_of(&group.participants);
-        }
-    }
-    tags::retag(body, numbers, &lids)
-}
-
-async fn send_and_confirm(
-    client: Arc<Client>,
-    acks: Acks,
-    to: Recipient,
-    body: String,
-    extras: Extras,
-) -> Result<Sent, SendFailure> {
-    let jid = match to {
-        Recipient::Number(number) => registered(&client, number, false).await?,
-        Recipient::ExactNumber(number) => registered(&client, number, true).await?,
-        Recipient::Group(id) => id.parse::<Jid>().map_err(|_| SendFailure::Failed)?,
-    };
-
-    // Before the acknowledgement is awaited, so a failed upload leaves nothing waiting for one
-    let uploaded = match extras.file {
-        Some(file) => {
-            let upload = timeout(
-                UPLOAD_LIMIT,
-                client.upload(
-                    file.data.clone(),
-                    file.kind.media_type(),
-                    UploadOptions::new(),
-                ),
-            )
-            .await
-            .map_err(|_| SendFailure::Unreachable)?
-            .map_err(|_| SendFailure::Unreachable)?;
-            Some((file, upload))
-        }
-        None => None,
-    };
-
-    let (text, mentions) = tagged(&client, &jid, body, extras.mentions).await;
-    let kind = uploaded
-        .as_ref()
-        .map_or(Kind::Text, |(file, _)| file.kind.into());
-    // Only a document carries its name to WhatsApp
-    let file_name = uploaded
-        .as_ref()
-        .filter(|(file, _)| file.kind == FileKind::Document)
-        .and_then(|(file, _)| file.file_name.clone());
-    let message = match uploaded {
-        Some((file, upload)) => {
-            let context = reply_context(&jid, extras.quote, mentions.clone());
-            file_message(&file, upload, Some(text.clone()), context)
-        }
-        None => text_message(&jid, text.clone(), extras.quote, mentions.clone()),
-    };
-    let media = MediaRef::of(&message).map(Box::new);
-    let id = confirmed(&client, &acks, &jid, message).await?;
-    Ok(Sent {
-        chat: jid,
-        id,
-        text,
-        mentions,
-        kind,
-        file_name,
-        media,
-    })
-}
-
-/// Sends `message` and waits for WhatsApp to acknowledge it, giving its id
-async fn confirmed(
-    client: &Client,
-    acks: &Acks,
-    jid: &Jid,
-    message: wa::Message,
-) -> Result<String, SendFailure> {
-    // Set up before sending, since the acknowledgement can beat `send`'s return
-    let id = client.generate_message_id();
-    let acknowledged = acks.expect(id.as_str());
-    let key = id.as_str().to_owned();
-    let request =
-        SendRequest::new(jid, message).with_options(SendOptions::default().with_message_id(id));
-    let outcome = timeout(SEND_LIMIT, async {
-        client.send(request).await?;
-        Ok::<_, SendFailure>(acknowledged.await)
-    })
-    .await;
-    acks.forget(&key);
-    match outcome {
-        Ok(Ok(Ok(None))) => Ok(key),
-        Ok(Ok(Ok(Some(code)))) => Err(SendFailure::Rejected(code)),
-        Ok(Err(failure)) => Err(failure),
-        Ok(Ok(Err(_))) | Err(_) => Err(SendFailure::Unconfirmed),
-    }
-}
-
-/// Reacts to `target` in the chat `to` names, giving that chat
-async fn react_and_confirm(
-    client: &Client,
-    acks: &Acks,
-    to: Recipient,
-    target: ReactTarget,
-    emoji: &str,
-) -> Result<Jid, SendFailure> {
-    let jid = match to {
-        Recipient::Number(number) => registered(client, number, false).await?,
-        Recipient::ExactNumber(number) => registered(client, number, true).await?,
-        Recipient::Group(id) => id.parse::<Jid>().map_err(|_| SendFailure::Failed)?,
-    };
-    let mut key = wa::MessageKey::default();
-    key.remote_jid = Some(jid.to_string());
-    key.from_me = Some(target.from_me);
-    key.id = Some(target.message_id.clone());
-    if jid.server == Server::Group {
-        let routing = timeout(REQUEST_LIMIT, client.groups().routing_info(&jid))
-            .await
-            .map_err(|_| SendFailure::Unreachable)?
-            .map_err(|_| SendFailure::Unreachable)?;
-        // A community's announcement group takes only reactions sealed with the message's own
-        // secret, which the library holds; it picks the id, so no acknowledgement is waited for
-        if routing.is_community_announce == Some(true) {
-            let id = MessageId::new(&target.message_id).map_err(|_| SendFailure::Failed)?;
-            let sender = target.sender_jid.parse::<Jid>().ok();
-            let reference = MessageRef::new(&jid, id, sender.as_ref(), target.from_me)
-                .map_err(|_| SendFailure::Failed)?;
-            timeout(SEND_LIMIT, client.send_reaction(&reference, emoji))
-                .await
-                .map_err(|_| SendFailure::Unconfirmed)??;
-            return Ok(jid);
-        }
-        // A group names whose message it is, the owner's in the form the group addresses them by
-        key.participant = if target.from_me {
-            let own = match routing.addressing_mode {
-                AddressingMode::Lid => client.lid(),
-                AddressingMode::Pn => client.pn(),
-            };
-            Some(own.ok_or(SendFailure::Failed)?.to_non_ad().to_string())
-        } else {
-            Some(target.sender_jid)
-        };
-    }
-    let message = build_reaction_message(key, emoji, Utc::now().timestamp_millis());
-    confirmed(client, acks, &jid, message).await?;
-    Ok(jid)
-}
-
-/// The address WhatsApp has for `number`. Without this check a send to a number that isn't on
-/// WhatsApp looks like it worked. WhatsApp may answer with another number for the same person (a
-/// country's old and new numbering); `exact` refuses that.
-async fn registered(client: &Client, number: String, exact: bool) -> Result<Jid, SendFailure> {
-    let asked = [Jid::pn(number.clone())];
-    let answers = timeout(REQUEST_LIMIT, client.contacts().is_on_whatsapp(&asked))
-        .await
-        .map_err(|_| SendFailure::Unreachable)?
-        .map_err(|_| SendFailure::Unreachable)?;
-    let answer = answers
-        .into_iter()
-        .find(|answer| answer.is_registered)
-        .ok_or(SendFailure::NotOnWhatsApp)?;
-    if exact {
-        same_number(&number, &answer.jid, answer.pn_jid.as_ref())?;
-    }
-    Ok(answer.jid)
-}
-
-/// Refuses an answer naming another number than `number`. One that names none (an account
-/// known only by its LID) passes, as nothing shows it's another person.
-fn same_number(number: &str, jid: &Jid, pn_jid: Option<&Jid>) -> Result<(), SendFailure> {
-    let known = if jid.is_pn() { Some(jid) } else { pn_jid };
-    match known {
-        Some(known) if known.user != number => Err(SendFailure::OtherNumber),
-        _ => Ok(()),
     }
 }
 
@@ -1627,24 +1165,15 @@ async fn at(deadline: Option<Instant>) {
     }
 }
 
-/// What the device tells the phone when it links. Only an owner keeping history has it ask for the
-/// phone's full history, as WhatsApp's Windows app does; it takes that app's whole row of
-/// settings, since a browser asking for full history is a shape no real client has.
 fn device_props(history: History) -> DevicePropsOverride {
-    let props = DevicePropsOverride::new().with_os(DEVICE_NAME);
-    let days = match history {
-        History::Off => return props.with_platform_type(wa::device_props::PlatformType::CHROME),
-        History::Days(days) => days.min(FULL_SYNC_DAYS_MAX),
-        History::All => FULL_SYNC_DAYS_MAX,
-    };
-    let mut config = default_history_sync_config();
-    config.full_sync_days_limit = Some(days);
-    config.on_demand_ready = Some(true);
-    config.complete_on_demand_ready = Some(true);
-    props
-        .with_platform_type(wa::device_props::PlatformType::UWP)
-        .with_require_full_sync(true)
-        .with_history_sync_config(config)
+    device::device_props(
+        DEVICE_NAME,
+        match history {
+            History::Off => HistoryRequest::Off,
+            History::Days(days) => HistoryRequest::Days(days),
+            History::All => HistoryRequest::All,
+        },
+    )
 }
 
 fn pair_code_options(number: &str) -> PairCodeOptions {
@@ -1683,39 +1212,4 @@ fn translate(event: &LibraryEvent) -> Option<Event> {
         },
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_that_doesnt_open_is_told_apart_from_an_unreachable_host() {
-        use whatsapp_rust::{download::DownloadCause, wacore::error::BoxedErrorSource};
-
-        let rekeyed = ClientDownloadError::HostsUnreachable(BoxedErrorSource::new(
-            DownloadCause::Decryption(MediaDecryptionError::InvalidMac),
-        ));
-        assert!(fails_validation(&rekeyed));
-        let offline = ClientDownloadError::HostsUnreachable(BoxedErrorSource::new(
-            DownloadCause::Io(std::io::Error::other("connection reset")),
-        ));
-        assert!(!fails_validation(&offline));
-    }
-
-    #[test]
-    fn an_exact_send_refuses_another_number_for_the_same_person() {
-        let asked = "5511912345678";
-        assert!(same_number(asked, &Jid::pn(asked), None).is_ok());
-
-        let other = same_number(asked, &Jid::pn("551112345678"), None).unwrap_err();
-        assert!(matches!(other, SendFailure::OtherNumber));
-        assert!(!other.can_retry());
-        assert!(!other.to_string().chars().any(|c| c.is_ascii_digit()));
-
-        let lid = Jid::lid("100000001");
-        assert!(same_number(asked, &lid, Some(&Jid::pn(asked))).is_ok());
-        assert!(same_number(asked, &lid, Some(&Jid::pn("551112345678"))).is_err());
-        assert!(same_number(asked, &lid, None).is_ok());
-    }
 }

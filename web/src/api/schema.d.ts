@@ -1696,7 +1696,10 @@ export interface components {
         HistoryRequest: {
             keep: components["schemas"]["History"];
         };
-        /** @enum {string} */
+        /**
+         * @description The kind of a message.
+         * @enum {string}
+         */
         Kind: "text" | "image" | "video" | "audio" | "document" | "sticker" | "location" | "contact" | "poll";
         LinkRequest: components["schemas"]["Reauth"] & {
             /**

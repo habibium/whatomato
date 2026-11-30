@@ -6,19 +6,17 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::Utc;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
+use whatsapp_core::history::{Imported, parse};
 use whatsapp_rust::{
     Client, HistorySyncAdmission, HistorySyncCaptureHook, HistorySyncDecision, HistorySyncMetadata,
-    prelude::{Jid, wa},
-    wacore::history_sync::{HistorySyncStream, MAX_DECOMPRESSED},
+    prelude::wa,
 };
 
-use super::{
-    Body, Chat, Content, Reaction, Readers, chat_of_jid, content_of, named, seal_body, terms,
-};
+use super::{Body, Chat, Readers, named, seal_body, terms};
 use crate::{
     crypto::Cipher,
     db::{history_chunks, inbox_messages, whatsapp_accounts},
@@ -123,24 +121,6 @@ pub(super) async fn import(pool: PgPool, cipher: Cipher, readers: Readers, impor
             }
         }
     }
-}
-
-/// A message read from a chunk, before its chat is named as a grant names it
-#[derive(Debug)]
-pub(super) struct Imported {
-    pub chat: Chat,
-    pub message_id: String,
-    pub from_me: bool,
-    pub sent_at: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub body: Body,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct Parsed {
-    pub messages: Vec<Imported>,
-    /// From 0 to 100, how much of the history the phone has sent with this chunk
-    pub progress: Option<u32>,
 }
 
 async fn import_chunk(
@@ -256,14 +236,15 @@ fn seal_batch(
 ) -> anyhow::Result<inbox_messages::NewMessages> {
     let mut sealed = inbox_messages::NewMessages::default();
     for ((recipient_type, id), message) in batch {
+        let record = Body::from(message.body);
         let body = seal_body(
             cipher,
             account_id,
             (recipient_type, &id),
             &message.message_id,
-            &message.body,
+            &record,
         )?;
-        let terms = terms::of_body(cipher, account_id, &message.body);
+        let terms = terms::of_body(cipher, account_id, &record);
         sealed.push(&inbox_messages::NewMessage {
             account_id,
             chat_type: recipient_type.as_str(),
@@ -277,250 +258,6 @@ fn seal_batch(
         });
     }
     Ok(sealed)
-}
-
-/// Reads a chunk's messages no older than `since`. `own` is how the owner is addressed, for
-/// quoting their messages. Edits and deletions apply to the messages of the same chunk; one whose
-/// message came in another chunk is dropped.
-pub(super) fn parse(
-    compressed: &[u8],
-    since: Option<DateTime<Utc>>,
-    own: &str,
-) -> Result<Parsed, String> {
-    let mut stream = HistorySyncStream::new(compressed, MAX_DECOMPRESSED);
-    let mut conversation = wa::Conversation::default();
-    let mut messages = Vec::new();
-    let now = Utc::now();
-    while stream
-        .next_conversation_into(&mut conversation)
-        .map_err(|error| error.to_string())?
-    {
-        let Some(chat) = conversation_chat(&conversation) else {
-            continue;
-        };
-        let mut kept: Vec<Imported> = Vec::new();
-        let mut edits = Vec::new();
-        let mut reactions = Vec::new();
-        let mut removed = Vec::new();
-        for entry in &conversation.messages {
-            let Some(info) = entry.message.as_option() else {
-                continue;
-            };
-            match read_entry(info, &conversation.id, own) {
-                Some(Entry::Message(message)) => {
-                    let too_old = since.is_some_and(|since| message.sent_at < since);
-                    let gone = message
-                        .expires_at
-                        .is_some_and(|expires_at| expires_at <= now);
-                    if !too_old && !gone {
-                        kept.push(Imported {
-                            chat: chat.clone(),
-                            ..*message
-                        });
-                    }
-                }
-                Some(Entry::Edit(message_id, text, mentions)) => {
-                    edits.push((message_id, text, mentions));
-                }
-                Some(Entry::Revoke(message_id)) => removed.push(message_id),
-                Some(Entry::Reaction(message_id, reaction)) => {
-                    reactions.push((message_id, reaction));
-                }
-                None => {}
-            }
-        }
-        for (message_id, text, mentions) in edits {
-            if let Some(message) = kept
-                .iter_mut()
-                .find(|message| message.message_id == message_id)
-            {
-                message.body.text = text;
-                message.body.mentions = mentions;
-                message.body.edited = true;
-            }
-        }
-        for (message_id, reaction) in reactions {
-            if let Some(message) = kept
-                .iter_mut()
-                .find(|message| message.message_id == message_id)
-            {
-                message.body.react(reaction);
-            }
-        }
-        messages.extend(
-            kept.into_iter()
-                .filter(|message| !removed.contains(&message.message_id)),
-        );
-    }
-    let rest = stream.remainder().map_err(|error| error.to_string())?;
-    Ok(Parsed {
-        messages,
-        progress: rest.progress,
-    })
-}
-
-enum Entry {
-    /// Its chat is filled in by the caller
-    Message(Box<Imported>),
-    Edit(String, Option<String>, Vec<String>),
-    Revoke(String),
-    /// The id of the message reacted to, and the reaction
-    Reaction(String, Reaction),
-}
-
-/// Who a message or reaction in a conversation came from: the owner, or the participant a group
-/// names, or the person a direct chat is with
-fn author(from_me: bool, participant: Option<&str>, chat_jid: &str, own: &str) -> String {
-    if from_me {
-        return own.to_owned();
-    }
-    participant
-        .filter(|jid| !jid.is_empty())
-        .unwrap_or(chat_jid)
-        .parse::<Jid>()
-        .map_or_default(|jid| jid.to_non_ad().to_string())
-}
-
-fn number_in(jid: &str) -> Option<String> {
-    jid.strip_suffix("@s.whatsapp.net").map(str::to_owned)
-}
-
-/// The reactions WhatsApp gives with a message, latest first
-fn reactions_of(info: &wa::WebMessageInfo, chat_jid: &str) -> Vec<Reaction> {
-    let mut body = Body {
-        sender_jid: String::new(),
-        sender_number: None,
-        sender_name: None,
-        kind: super::Kind::Text,
-        text: None,
-        file_name: None,
-        reply_to: None,
-        mentions: Vec::new(),
-        edited: false,
-        media: None,
-        reactions: Vec::new(),
-    };
-    let mut given: Vec<&wa::Reaction> = info.reactions.iter().collect();
-    given.sort_by_key(|reaction| reaction.sender_timestamp_ms.unwrap_or_default());
-    for reaction in given {
-        let Some(key) = reaction.key.as_option() else {
-            continue;
-        };
-        let from_me = key.from_me.unwrap_or(false);
-        let sender_jid = if from_me {
-            String::new()
-        } else {
-            author(false, key.participant.as_deref(), chat_jid, "")
-        };
-        body.react(Reaction {
-            sender_number: number_in(&sender_jid),
-            sender_jid,
-            from_me,
-            emoji: reaction.text.as_deref().map_or("", str::trim).to_owned(),
-        });
-    }
-    body.reactions
-}
-
-/// One message of the conversation `chat_jid` names, as the inbox keeps it
-fn read_entry(info: &wa::WebMessageInfo, chat_jid: &str, own: &str) -> Option<Entry> {
-    let key = info.key.as_option()?;
-    let message_id = key.id.as_deref().filter(|id| !id.is_empty())?;
-    let message = info.message.as_option()?;
-    let sent_at = info
-        .message_timestamp
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| DateTime::from_timestamp(seconds, 0))?;
-    let from_me = key.from_me.unwrap_or(false);
-    let (kind, text, file_name, reply_to, mentions, media) = match content_of(message) {
-        Content::Message {
-            kind,
-            text,
-            file_name,
-            reply_to,
-            mentions,
-            media,
-        } => (kind, text, file_name, reply_to, mentions, media),
-        Content::Edit {
-            message_id,
-            text,
-            mentions,
-        } => return Some(Entry::Edit(message_id, text, mentions)),
-        Content::Revoke { message_id } => return Some(Entry::Revoke(message_id)),
-        Content::Reaction {
-            message_id: target,
-            emoji,
-        } => {
-            let participant = key.participant.as_deref().or(info.participant.as_deref());
-            let sender_jid = if from_me {
-                String::new()
-            } else {
-                author(false, participant, chat_jid, own)
-            };
-            return Some(Entry::Reaction(
-                target,
-                Reaction {
-                    sender_number: number_in(&sender_jid),
-                    sender_jid,
-                    from_me,
-                    emoji,
-                },
-            ));
-        }
-        Content::Nothing => return None,
-    };
-    let participant = key.participant.as_deref().or(info.participant.as_deref());
-    let sender = author(from_me, participant, chat_jid, own);
-    let sender_number = (!from_me).then(|| number_in(&sender)).flatten();
-    let name = info.push_name.as_deref().map_or("", str::trim);
-    Some(Entry::Message(Box::new(Imported {
-        chat: Chat::Number(String::new()),
-        message_id: message_id.to_owned(),
-        from_me,
-        sent_at,
-        expires_at: expiry(info, sent_at),
-        body: Body {
-            sender_jid: sender,
-            sender_number,
-            sender_name: (!name.is_empty() && !from_me).then(|| name.to_owned()),
-            kind,
-            text,
-            file_name,
-            reply_to,
-            mentions,
-            edited: false,
-            media,
-            reactions: reactions_of(info, chat_jid),
-        },
-    })))
-}
-
-/// The chat a conversation is with: its number when WhatsApp gave one beside a LID
-fn conversation_chat(conversation: &wa::Conversation) -> Option<Chat> {
-    let jid = conversation.id.parse::<Jid>().ok()?;
-    match chat_of_jid(&jid)? {
-        Chat::Lid(lid) => Some(
-            conversation
-                .pn_jid
-                .as_deref()
-                .and_then(|pn| pn.parse::<Jid>().ok())
-                .filter(|pn| pn.server.is_pn_family())
-                .map_or(Chat::Lid(lid), |pn| Chat::Number(pn.user.to_string())),
-        ),
-        chat => Some(chat),
-    }
-}
-
-/// When a disappearing message's timer ends
-fn expiry(info: &wa::WebMessageInfo, sent_at: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let seconds = info.ephemeral_duration.filter(|seconds| *seconds > 0)?;
-    let started = info
-        .ephemeral_start_timestamp
-        .and_then(|start| i64::try_from(start).ok())
-        .filter(|start| *start > 0)
-        .and_then(|start| DateTime::from_timestamp(start, 0))
-        .unwrap_or(sent_at);
-    Some(started + TimeDelta::seconds(i64::from(seconds)))
 }
 
 /// Gives terms to the messages kept before terms existed, then stops

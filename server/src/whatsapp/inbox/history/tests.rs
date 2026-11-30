@@ -8,11 +8,11 @@ use whatsapp_rust::{
     HistorySyncAdmission, HistorySyncDecision, HistorySyncMetadata, prelude::wa, waproto,
 };
 
-use super::{Admission, context, import_chunk, parse};
+use super::{Admission, context, import_chunk};
 use crate::{
     crypto::Cipher,
     db::{history_chunks, inbox_messages, message_history, whatsapp_accounts},
-    whatsapp::inbox::{Chat, History, Kind, Readers, open_body, terms},
+    whatsapp::inbox::{History, Readers, open_body, terms},
 };
 
 const ADA: &str = "8801700000001";
@@ -163,59 +163,6 @@ fn chunk(now: DateTime<Utc>) -> Vec<u8> {
 }
 
 #[test]
-fn reads_each_chats_messages_with_their_edits_and_deletions() {
-    let now = Utc::now();
-    let since = Some(now - TimeDelta::days(365));
-    let parsed = parse(&chunk(now), since, &format!("{OWN}@s.whatsapp.net")).unwrap();
-
-    assert_eq!(parsed.progress, Some(40));
-    let ids: Vec<_> = parsed
-        .messages
-        .iter()
-        .map(|message| message.message_id.as_str())
-        .collect();
-    assert_eq!(ids, ["A1", "A2", "B1", "G1"]);
-
-    let [hello, hi, gold, meeting] = &parsed.messages[..] else {
-        unreachable!();
-    };
-    assert_eq!(hello.chat, Chat::Number(ADA.to_owned()));
-    assert!(!hello.from_me);
-    assert_eq!(hello.body.sender_number.as_deref(), Some(ADA));
-    assert_eq!(hello.body.sender_name.as_deref(), Some("Ada L"));
-    assert_eq!(hello.body.kind, Kind::Text);
-
-    assert!(hi.from_me);
-    assert_eq!(hi.body.sender_jid, format!("{OWN}@s.whatsapp.net"));
-    assert_eq!(hi.body.text.as_deref(), Some("Hi Ada, how are you?"));
-    assert!(hi.body.edited);
-    assert_eq!(hi.body.sender_name, None);
-
-    // WhatsApp named the chat by LID and gave the number beside it
-    assert_eq!(gold.chat, Chat::Number(BOB.to_owned()));
-    assert_eq!(meeting.chat, Chat::Group(GROUP.to_owned()));
-    assert_eq!(meeting.body.sender_jid, "222@lid");
-    assert_eq!(meeting.body.sender_number, None);
-}
-
-#[test]
-fn keeping_everything_reads_every_age() {
-    let now = Utc::now();
-    let parsed = parse(&chunk(now), None, "").unwrap();
-    assert!(
-        parsed
-            .messages
-            .iter()
-            .any(|message| message.message_id == "A6")
-    );
-}
-
-#[test]
-fn a_chunk_that_isnt_history_fails_to_parse() {
-    assert!(parse(b"not zlib at all", None, "").is_err());
-}
-
-#[test]
 fn history_is_admitted_only_for_an_owner_who_keeps_it() {
     let readers = Readers::default();
     let account_id = Uuid::new_v4();
@@ -358,53 +305,4 @@ async fn a_chunk_held_after_history_was_turned_off_is_dropped_unread(pool: PgPoo
             .unwrap()
             .is_empty()
     );
-}
-
-#[test]
-fn reads_the_reactions_a_message_comes_with_and_those_in_the_same_chunk() {
-    let now = Utc::now();
-    let mut first = entry("A1", false, None, now, Some(text("Lunch at one?")));
-    let given = |from_me: bool, participant: Option<&str>, emoji: &str, at: i64| {
-        let mut key = wa::MessageKey::default();
-        key.from_me = Some(from_me);
-        key.participant = participant.map(str::to_owned);
-        let mut reaction = wa::Reaction::default();
-        reaction.key = key.into();
-        reaction.text = Some(emoji.to_owned());
-        reaction.sender_timestamp_ms = Some(at);
-        reaction
-    };
-    let info = first.message.as_option_mut().unwrap();
-    info.reactions = vec![given(true, None, "👍", 2), given(false, None, "😂", 1)];
-    let mut key = wa::MessageKey::default();
-    key.id = Some("A1".to_owned());
-    let mut reaction = wa::message::ReactionMessage::default();
-    reaction.key = key.into();
-    reaction.text = Some("❤️".to_owned());
-    let mut later = wa::Message::default();
-    later.reaction_message = reaction.into();
-    let chunk = compressed(
-        vec![conversation(
-            &format!("{ADA}@s.whatsapp.net"),
-            None,
-            vec![first, entry("R1", false, None, now, Some(later))],
-        )],
-        10,
-    );
-
-    let parsed = parse(&chunk, None, &format!("{OWN}@s.whatsapp.net")).unwrap();
-    assert_eq!(parsed.messages.len(), 1);
-    let reactions = &parsed.messages[0].body.reactions;
-    // Ada's ❤️ in the chunk replaced her 😂; the owner's 👍 stays
-    let seen: Vec<(&str, bool, Option<&str>)> = reactions
-        .iter()
-        .map(|reaction| {
-            (
-                reaction.emoji.as_str(),
-                reaction.from_me,
-                reaction.sender_number.as_deref(),
-            )
-        })
-        .collect();
-    assert_eq!(seen, [("❤️", false, Some(ADA)), ("👍", true, None)]);
 }
