@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO whatsapp_chat_label_entries (account_id, label_id, chat_jid, sealed) VALUES ($1, $2, $3, $4) ON CONFLICT (account_id, label_id, chat_jid) DO UPDATE SET sealed = EXCLUDED.sealed",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d952f21b19f8f22c2ffcd2af98c3063d781208047f21a1f0948e33e7348f8475"
+}

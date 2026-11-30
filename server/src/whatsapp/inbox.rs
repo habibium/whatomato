@@ -513,15 +513,16 @@ impl Feed {
                     .or_else(|| source.sender_alt.as_ref().and_then(number))
                     .filter(|_| !source.is_from_me);
                 let name = info.push_name.trim();
+                let sent_at = DateTime::from_timestamp_millis(info.timestamp.as_millis())?;
                 Change::Arrived {
                     chat,
                     message_id: info.id.to_string(),
                     from_me: source.is_from_me,
-                    sent_at: info.timestamp,
+                    sent_at,
                     expires_at: message
                         .ephemeral_expiration
                         .filter(|seconds| *seconds > 0)
-                        .map(|seconds| info.timestamp + TimeDelta::seconds(i64::from(seconds))),
+                        .map(|seconds| sent_at + TimeDelta::seconds(i64::from(seconds))),
                     body: Body {
                         sender_jid: source.sender.to_non_ad().to_string(),
                         sender_number,

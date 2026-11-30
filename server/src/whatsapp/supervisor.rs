@@ -1356,7 +1356,11 @@ async fn fetch_media(client: &Client, download: Download) -> anyhow::Result<Vec<
         media_key: &key,
     };
     let direct_path = match client.media_reupload().request(&request).await {
-        Ok(MediaRetryResult::Success { direct_path }) => direct_path,
+        // The phone may include the message secret; the file still opens with its media key.
+        Ok(MediaRetryResult::Success {
+            direct_path,
+            message_secret: _,
+        }) => direct_path,
         Ok(_) => return Err(FileGone::NotOnPhone.into()),
         Err(error) => return Err(FileGone::NoAnswer(error.to_string()).into()),
     };
@@ -1687,11 +1691,15 @@ mod tests {
 
     #[test]
     fn a_copy_that_doesnt_open_is_told_apart_from_an_unreachable_host() {
-        let rekeyed = ClientDownloadError::HostsUnreachable(anyhow::Error::new(
-            MediaDecryptionError::InvalidMac,
+        use whatsapp_rust::{download::DownloadCause, wacore::error::BoxedErrorSource};
+
+        let rekeyed = ClientDownloadError::HostsUnreachable(BoxedErrorSource::new(
+            DownloadCause::Decryption(MediaDecryptionError::InvalidMac),
         ));
         assert!(fails_validation(&rekeyed));
-        let offline = ClientDownloadError::HostsUnreachable(anyhow!("connection reset"));
+        let offline = ClientDownloadError::HostsUnreachable(BoxedErrorSource::new(
+            DownloadCause::Io(std::io::Error::other("connection reset")),
+        ));
         assert!(!fails_validation(&offline));
     }
 

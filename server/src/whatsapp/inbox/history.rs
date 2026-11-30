@@ -50,7 +50,7 @@ impl HistorySyncCaptureHook for Capture {
         message_id: &str,
         sync_type: Option<wa::message::HistorySyncType>,
         compressed: &[u8],
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use wa::message::HistorySyncType;
 
         let holds_messages = matches!(

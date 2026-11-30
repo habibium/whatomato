@@ -5,8 +5,8 @@ use sqlx::PgPool;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 use whatsapp_rust::{
-    buffa::MessageField,
     prelude::{Jid, wa},
+    protobuf::MessageField,
     wacore::{
         proto_helpers::MessageBuilderExt,
         types::{events::InboundMessage, message::MessageInfo},
@@ -87,7 +87,7 @@ fn direct(from: &str, id: &str, message: wa::Message) -> InboundMessage {
     info.source.sender = Jid::pn(from);
     info.id = id.into();
     info.push_name = "Ada L.".into();
-    info.timestamp = Utc::now();
+    info.timestamp = whatsapp_rust::Timestamp::from_millis(Utc::now().timestamp_millis()).unwrap();
     inbound(info, message)
 }
 

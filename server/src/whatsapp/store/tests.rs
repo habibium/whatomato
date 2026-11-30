@@ -3,23 +3,29 @@ use std::sync::Arc;
 use bytes::Bytes;
 use sqlx::PgPool;
 use uuid::Uuid;
-use whatsapp_rust::wacore::{
-    appstate::{hash::HashState, processor::AppStateMutationMAC},
-    client_profile::ClientProfile,
-    store::{
-        Device, DevicePropsOverride,
-        device::DEVICE_PROPS,
-        error::StoreError,
-        traits::{
-            AppStateSyncKey, AppSyncStore, DeviceInfo, DeviceListRecord, DeviceStore,
-            LidPnMappingEntry, MsgSecretEntry, MsgSecretStore, ProtocolStore, SignalStore,
-            TcTokenEntry,
+use whatsapp_rust::{
+    prelude::Jid,
+    wacore::{
+        appstate::{hash::HashState, processor::AppStateMutationMAC},
+        client_profile::ClientProfile,
+        store::{
+            Device, DevicePropsOverride, InMemoryBackend,
+            device::DEVICE_PROPS,
+            error::StoreError,
+            traits::{
+                AppStateSyncKey, AppSyncStore, Backend, DeviceInfo, DeviceListRecord, DeviceStore,
+                LidPnMappingEntry, MsgSecretEntry, MsgSecretStore, ProtocolStore, SignalStore,
+                TcTokenEntry,
+            },
+        },
+        time::now_secs,
+        types::labels::{
+            ChatLabel, ChatLabelMembership, ChatLabelsView, LabelCommit, LabelMutationOp,
         },
     },
-    time::now_secs,
 };
 
-use super::{PgStore, composite, encode};
+use super::{PgStore, composite, decode, encode};
 use crate::crypto::Cipher;
 
 const KEY: [u8; 32] = [7; 32];
@@ -1062,6 +1068,246 @@ async fn device_writes_fail_once_the_account_is_gone(pool: PgPool) {
     ));
     assert!(!store.exists().await.unwrap());
     assert!(store.load().await.unwrap().is_none());
+}
+
+#[test]
+fn a_device_saved_before_mobile_sessions_still_opens() {
+    let device = Device::new();
+    let bytes = encode(&device).unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("mobile_session")
+            .is_some()
+    );
+    let opened: Device = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(opened.mobile_session.is_none());
+    assert_eq!(opened.registration_id, device.registration_id);
+    assert_eq!(opened.adv_secret_key, device.adv_secret_key);
+}
+
+#[sqlx::test]
+async fn orphaned_signal_addresses_match_the_in_memory_store(pool: PgPool) {
+    let user = "5511999990000";
+    let pg = store(&pool).await;
+    let memory = InMemoryBackend::new();
+    for store in [&pg as &dyn Backend, &memory] {
+        store
+            .put_session(&format!("{user}@s.whatsapp.net"), b"session")
+            .await
+            .unwrap();
+        store
+            .put_identity(&format!("{user}:1@lid"), [7; 32])
+            .await
+            .unwrap();
+        let tracked = format!("{user}:2@lid");
+        store
+            .set_sender_key_status("g1@g.us", &[(&tracked, true)])
+            .await
+            .unwrap();
+        store
+            .put_session("55119999900001@s.whatsapp.net", b"other")
+            .await
+            .unwrap();
+    }
+    let mut pg_addresses = pg.get_signal_addresses_for_user(user).await.unwrap();
+    let mut memory_addresses = memory.get_signal_addresses_for_user(user).await.unwrap();
+    pg_addresses.sort();
+    memory_addresses.sort();
+    assert_eq!(pg_addresses, memory_addresses);
+    assert_eq!(pg_addresses.len(), 3);
+}
+
+#[sqlx::test]
+async fn label_commits_match_the_in_memory_store(pool: PgPool) {
+    let pg = store(&pool).await;
+    let memory = InMemoryBackend::new();
+    assert_eq!(drive(&pg).await, drive(&memory).await);
+}
+
+async fn drive(store: &impl Backend) -> Vec<Shot> {
+    let mut shots = Vec::new();
+    let name = "regular";
+    store
+        .set_version(name, collection(5, 1, true, false))
+        .await
+        .unwrap();
+    store
+        .put_mutation_macs(name, 5, &[mac(1, 1)])
+        .await
+        .unwrap();
+    shots.push(early_patch(store).await);
+    shots.push(replacing_snapshot(store).await);
+    shots.push(following_patch(store).await);
+    shots.push(fatal_patch(store).await);
+    shots.push(snapshot_without_labels(store).await);
+    shots.push(empty_complete(store).await);
+    store.delete_version(name).await.unwrap();
+    shots.push(shot(store).await);
+    shots
+}
+
+async fn early_patch(store: &impl Backend) -> Shot {
+    let ops = vec![LabelMutationOp::UpsertLabel(custom("1", "Too soon"))];
+    store
+        .commit_patch_with_labels(
+            "regular",
+            collection(6, 2, true, false),
+            &[],
+            &[mac(2, 2)],
+            Some(LabelCommit {
+                replace: false,
+                ops: &ops,
+            }),
+        )
+        .await
+        .unwrap();
+    shot(store).await
+}
+
+async fn replacing_snapshot(store: &impl Backend) -> Shot {
+    let mut label = custom("1", "Inbox");
+    label.order_index = Some(4);
+    let mut predefined = ChatLabel::new("2", "Unread");
+    predefined.list_type = Some(1);
+    predefined.predefined_id = Some(1);
+    let ops = vec![
+        LabelMutationOp::UpsertLabel(label),
+        LabelMutationOp::UpsertLabel(predefined),
+        LabelMutationOp::UpsertMembership(ChatLabelMembership::new("1", Jid::pn("15551212000"))),
+        LabelMutationOp::UpsertMembership(ChatLabelMembership::new("2", Jid::pn("15551212000"))),
+    ];
+    store
+        .commit_snapshot_with_labels(
+            "regular",
+            collection(7, 3, false, false),
+            &[mac(3, 3)],
+            Some(LabelCommit {
+                replace: true,
+                ops: &ops,
+            }),
+        )
+        .await
+        .unwrap();
+    shot(store).await
+}
+
+async fn following_patch(store: &impl Backend) -> Shot {
+    let ops = vec![
+        LabelMutationOp::UpsertLabel(custom("1", "Inbox renamed")),
+        LabelMutationOp::RemoveMembership {
+            label_id: "2".to_owned(),
+            chat_jid: Jid::pn("15551212000"),
+        },
+        LabelMutationOp::DeleteLabel {
+            label_id: "2".to_owned(),
+        },
+    ];
+    store
+        .commit_patch_with_labels(
+            "regular",
+            collection(8, 4, true, false),
+            &[vec![1; 32]],
+            &[mac(4, 4)],
+            Some(LabelCommit {
+                replace: false,
+                ops: &ops,
+            }),
+        )
+        .await
+        .unwrap();
+    shot(store).await
+}
+
+async fn fatal_patch(store: &impl Backend) -> Shot {
+    store
+        .commit_patch_with_labels(
+            "regular",
+            collection(9, 5, true, true),
+            &[],
+            &[],
+            Some(LabelCommit {
+                replace: false,
+                ops: &[],
+            }),
+        )
+        .await
+        .unwrap();
+    shot(store).await
+}
+
+async fn snapshot_without_labels(store: &impl Backend) -> Shot {
+    store
+        .commit_snapshot_with_labels(
+            "regular",
+            collection(10, 6, true, false),
+            &[mac(1, 9)],
+            None,
+        )
+        .await
+        .unwrap();
+    shot(store).await
+}
+
+async fn empty_complete(store: &impl Backend) -> Shot {
+    store
+        .set_version_with_labels(
+            "regular",
+            collection(11, 0, true, false),
+            Some(LabelCommit {
+                replace: true,
+                ops: &[],
+            }),
+        )
+        .await
+        .unwrap();
+    shot(store).await
+}
+
+async fn shot(store: &impl AppSyncStore) -> Shot {
+    let version = store.get_version("regular").await.unwrap();
+    let macs = store
+        .get_mutation_macs("regular", &[[1; 32], [2; 32], [3; 32], [4; 32]])
+        .await
+        .unwrap();
+    let mut macs: Vec<_> = macs.into_iter().collect();
+    macs.sort();
+    Shot {
+        version: version.as_ref().map(|state| state.version),
+        hash_byte: version.as_ref().map(|state| state.hash[0]),
+        bootstrapped: version.as_ref().map(|state| state.bootstrapped),
+        fatal: version.as_ref().map(|state| state.mac_mismatch_fatal),
+        macs,
+        labels: store.read_chat_labels().await.unwrap(),
+    }
+}
+
+fn collection(version: u64, hash: u8, bootstrapped: bool, fatal: bool) -> HashState {
+    HashState {
+        version,
+        hash: [hash; 128],
+        bootstrapped,
+        mac_mismatch_fatal: fatal,
+        ..Default::default()
+    }
+}
+
+fn custom(id: &str, name: &str) -> ChatLabel {
+    let mut label = ChatLabel::new(id, name);
+    label.list_type = Some(5);
+    label
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Shot {
+    version: Option<u64>,
+    hash_byte: Option<u8>,
+    bootstrapped: Option<bool>,
+    fatal: Option<bool>,
+    macs: Vec<([u8; 32], Vec<u8>)>,
+    labels: ChatLabelsView,
 }
 
 #[sqlx::test]

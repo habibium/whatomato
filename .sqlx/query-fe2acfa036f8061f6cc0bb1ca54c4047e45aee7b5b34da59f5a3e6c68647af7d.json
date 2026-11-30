@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM whatsapp_chat_label_entries WHERE account_id = $1 AND label_id = $2 AND chat_jid = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fe2acfa036f8061f6cc0bb1ca54c4047e45aee7b5b34da59f5a3e6c68647af7d"
+}

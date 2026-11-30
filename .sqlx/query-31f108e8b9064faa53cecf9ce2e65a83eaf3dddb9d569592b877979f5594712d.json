@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT label_id, chat_jid, sealed FROM whatsapp_chat_label_entries WHERE account_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "label_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_chat_label_entries",
+            "name": "label_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "chat_jid",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_chat_label_entries",
+            "name": "chat_jid"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_chat_label_entries",
+            "name": "sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "31f108e8b9064faa53cecf9ce2e65a83eaf3dddb9d569592b877979f5594712d"
+}

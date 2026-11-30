@@ -219,6 +219,32 @@ impl SignalStore for PgStore {
         .map_err(db)
     }
 
+    async fn get_signal_addresses_for_user(&self, user: &str) -> Result<Vec<Arc<str>>> {
+        // Behind the write lock: a miss keeps an orphaned device under a replaced identity key.
+        // Device 0 is keyed `user@server` and the others `user:device@server`.
+        let _order = self.writes.lock().await;
+        let addresses = sqlx::query_scalar!(
+            "SELECT address AS \"address!\" FROM ( \
+                 SELECT address FROM whatsapp_sessions WHERE account_id = $1 \
+                 AND (starts_with(address, $2) OR starts_with(address, $3)) \
+                 UNION \
+                 SELECT address FROM whatsapp_identities WHERE account_id = $1 \
+                 AND (starts_with(address, $2) OR starts_with(address, $3)) \
+                 UNION \
+                 SELECT device_jid AS address FROM whatsapp_sender_key_devices WHERE account_id = $1 \
+                 AND (starts_with(device_jid, $2) OR starts_with(device_jid, $3)) \
+             ) AS found ORDER BY address",
+            self.account_id,
+            format!("{user}@"),
+            format!("{user}:"),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+
+        Ok(addresses.into_iter().map(Arc::from).collect())
+    }
+
     async fn store_prekey(&self, id: u32, record: &[u8], uploaded: bool) -> Result<()> {
         self.store_prekeys_batch(&[(id, Bytes::copy_from_slice(record))], uploaded)
             .await
