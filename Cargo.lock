@@ -4328,6 +4328,7 @@ dependencies = [
 [[package]]
 name = "whatsapp-core"
 version = "0.1.0"
+source = "git+https://github.com/habibium/whatsapp-mcp?tag=v0.1.0#4b91235395ec6b1a1683e9986d43135935ca9584"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

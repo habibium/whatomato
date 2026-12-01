@@ -56,7 +56,7 @@ webauthn-rs = { version = "0.5.5", default-features = false, features = ["condit
 webauthn-rs-proto = "0.5.5"
 # The default features bring a SQLite whose libsqlite3-sys clashes with sqlx's.
 whatsapp-rust = { version = "0.8.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }
-whatsapp-core = { path = "../../whatsapp-mcp/crates/whatsapp-core", features = ["schemars", "sqlx", "utoipa"] }
+whatsapp-core = { git = "https://github.com/habibium/whatsapp-mcp", tag = "v0.1.0", features = ["schemars", "sqlx", "utoipa"] }
 zeroize = "1"
 sunrise = "3"
 
