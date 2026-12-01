@@ -562,6 +562,253 @@
         }
       }
     },
+    "/api/agents/device/approve": {
+      "post": {
+        "summary": "Allow a device code",
+        "description": "Checks the code again, then the password or a passkey. The connection is made when the app\nnext polls, which it can do until the code expires; the owner is emailed about a new one then.",
+        "operationId": "approve_device_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceAnswered"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is missing or out of range, or the password or passkey is incorrect",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent access is off on this server, or the connection isn't one this app signed in to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account already has 20 connections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The permissions have problems, under `details.grant`, or the code does, under `details.user_code`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/device/check": {
+      "post": {
+        "summary": "Check a device code",
+        "description": "Looks up the code the app showed. Nothing is stored. A code tried too often is refused.",
+        "operationId": "check_device_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent access is off on this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/device/deny": {
+      "post": {
+        "summary": "Refuse a device code",
+        "description": "The app hears that the owner said no, the next time it polls.",
+        "operationId": "deny_device_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceAnswered"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent access is off on this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The code is wrong or has expired, under `details.user_code`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents/files/{id}": {
       "get": {
         "summary": "A picture or file an agent asked to send, while it waits to go out",
@@ -5342,6 +5589,50 @@
           "expired"
         ]
       },
+      "ApproveDevice": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Reauth"
+          },
+          {
+            "type": "object",
+            "required": [
+              "user_code"
+            ],
+            "properties": {
+              "connection_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Sign in again to this connection, keeping its permissions. Left out for a new connection."
+              },
+              "grant": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Grant",
+                    "description": "A new connection's permissions"
+                  }
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A new connection's name, 1 to 60 characters"
+              },
+              "user_code": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "ApproveRequest": {
         "type": "object",
         "properties": {
@@ -5859,6 +6150,117 @@
           "sent",
           "failed"
         ]
+      },
+      "DeviceAnswered": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "What to tell the owner"
+          }
+        }
+      },
+      "DeviceAsk": {
+        "type": "object",
+        "required": [
+          "client_name",
+          "client_host",
+          "is_local_only",
+          "connections",
+          "can_add",
+          "user_code"
+        ],
+        "properties": {
+          "can_add": {
+            "type": "boolean",
+            "description": "Whether the account has room for another connection"
+          },
+          "client_host": {
+            "type": "string",
+            "description": "The host the app's identity is published on, such as `claude.ai`"
+          },
+          "client_name": {
+            "type": "string",
+            "description": "What the app calls itself, which anyone can claim"
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentConnection"
+            },
+            "description": "The connections this app already signed in to, which it can sign in to again"
+          },
+          "is_local_only": {
+            "type": "boolean",
+            "description": "The app is reached only on this computer, where any program can claim to be it"
+          },
+          "user_code": {
+            "type": "string",
+            "description": "The code, as `XXXX-XXXX`, so it can be checked against the one the app showed"
+          }
+        }
+      },
+      "DeviceCheck": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeviceAsk",
+                "description": "The code is waiting: ask the owner"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ask"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The code is waiting: ask the owner"
+          },
+          {
+            "type": "object",
+            "description": "Show `message` and let them try another code",
+            "required": [
+              "message",
+              "status"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unknown"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What to do with a device code"
+      },
+      "DeviceCode": {
+        "type": "object",
+        "required": [
+          "user_code"
+        ],
+        "properties": {
+          "user_code": {
+            "type": "string",
+            "description": "The code the app showed, with or without the hyphen"
+          }
+        }
       },
       "EmailAddress": {
         "type": "object",

@@ -3,6 +3,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::state::AppState;
 
+mod device;
 mod dto;
 mod handlers;
 mod sign_in;
@@ -31,6 +32,9 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::rotate_agent_key))
         .routes(routes!(sign_in::check_agent_sign_in))
         .routes(routes!(sign_in::approve_agent_sign_in))
+        .routes(routes!(device::check_device_code))
+        .routes(routes!(device::approve_device_code))
+        .routes(routes!(device::deny_device_code))
         // A stream, which the API description has no shape for
         .route("/events", get(handlers::agent_events))
 }

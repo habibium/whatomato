@@ -42,6 +42,12 @@ const AGENT_KEY_LOOKUPS_REFILL: Duration = Duration::from_millis(200);
 /// Entries each of the agent key maps may hold
 const AGENT_KEY_ENTRIES_MAX: usize = 10_000;
 const AGENT_SEARCHES_PER_MINUTE: NonZeroU32 = NonZeroU32::new(20).unwrap();
+/// Device-grant starts from one address: 20, then one every 30 seconds
+const DEVICE_AUTH_BURST: NonZeroU32 = NonZeroU32::new(20).unwrap();
+const DEVICE_AUTH_REFILL: Duration = Duration::from_secs(30);
+/// Wrong user codes from one account: 5, then one every 15 minutes. The code is short on purpose.
+const USER_CODE_GUESSES: NonZeroU32 = NonZeroU32::new(5).unwrap();
+const USER_CODE_REFILL: Duration = Duration::from_mins(15);
 
 /// Limits writes per client IP to a burst of 20, then one every 6 seconds (10 a minute). Reads
 /// pass untouched: route guards poll the session on every page load.
@@ -143,6 +149,8 @@ pub struct RateLimits {
     /// after a restart, so nothing may depend on it for a real key to get in.
     agent_keys_worked: Arc<Mutex<HashMap<[u8; 32], Instant>>>,
     agent_searches: Arc<DefaultKeyedRateLimiter<Uuid>>,
+    device_authorizations: Arc<DefaultKeyedRateLimiter<IpAddr>>,
+    user_code_guesses: Arc<DefaultKeyedRateLimiter<Uuid>>,
 }
 
 impl Default for RateLimits {
@@ -180,6 +188,16 @@ impl Default for RateLimits {
             agent_searches: Arc::new(RateLimiter::keyed(Quota::per_minute(
                 AGENT_SEARCHES_PER_MINUTE,
             ))),
+            device_authorizations: Arc::new(RateLimiter::keyed(
+                Quota::with_period(DEVICE_AUTH_REFILL)
+                    .expect("refill period is nonzero")
+                    .allow_burst(DEVICE_AUTH_BURST),
+            )),
+            user_code_guesses: Arc::new(RateLimiter::keyed(
+                Quota::with_period(USER_CODE_REFILL)
+                    .expect("refill period is nonzero")
+                    .allow_burst(USER_CODE_GUESSES),
+            )),
         };
         sweep(&limits.signin);
         sweep(&limits.reauth);
@@ -189,6 +207,8 @@ impl Default for RateLimits {
         sweep(&limits.agent_key_failures);
         sweep(&limits.agent_key_lookups);
         sweep(&limits.agent_searches);
+        sweep(&limits.device_authorizations);
+        sweep(&limits.user_code_guesses);
         sweep_until(&limits.agent_key_blocked, Duration::ZERO);
         sweep_until(&limits.agent_keys_worked, AGENT_KEY_REMEMBERED);
 
@@ -283,6 +303,16 @@ impl RateLimits {
     /// opens the whole sealed address book
     pub(crate) fn agent_search(&self, connection_id: Uuid) -> Result<(), AppError> {
         check(&self.agent_searches, &connection_id)
+    }
+
+    /// Counts a device-authorization request from `ip`: 20, then one every 30 seconds
+    pub(crate) fn device_authorization(&self, ip: IpAddr) -> Result<(), AppError> {
+        check(&self.device_authorizations, &ip)
+    }
+
+    /// Counts a wrong user code from the signed-in `user_id`: 5, then one every 15 minutes
+    pub(crate) fn wrong_user_code(&self, user_id: Uuid) -> Result<(), AppError> {
+        check(&self.user_code_guesses, &user_id)
     }
 }
 

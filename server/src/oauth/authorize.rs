@@ -77,9 +77,7 @@ pub async fn check(state: &AppState, request: &AuthorizationRequest) -> Result<C
     let client_id = request.client_id.as_deref().ok_or_else(|| {
         page("This sign-in link is incomplete: it doesn't say which app is asking.")
     })?;
-    let client = state
-        .oauth_clients
-        .get(client_id)
+    let client = super::client_for(state, client_id)
         .await
         .map_err(|error| Refusal::Page(error.to_string()))?;
     let redirect_uri = request

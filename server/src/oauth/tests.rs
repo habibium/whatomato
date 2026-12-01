@@ -218,8 +218,13 @@ async fn discovery_says_where_and_how_to_sign_in(pool: PgPool) {
         "authorization_endpoint": format!("{APP}/oauth/authorize"),
         "token_endpoint": format!("{APP}/oauth/token"),
         "revocation_endpoint": format!("{APP}/oauth/revoke"),
+        "device_authorization_endpoint": format!("{APP}/oauth/device_authorization"),
         "code_challenge_methods_supported": ["S256"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "grant_types_supported": [
+            "authorization_code",
+            "refresh_token",
+            "urn:ietf:params:oauth:grant-type:device_code",
+        ],
         "response_types_supported": ["code"],
         "token_endpoint_auth_methods_supported": ["none"],
         "client_id_metadata_document_supported": true,
@@ -266,6 +271,7 @@ async fn with_agent_access_off_sign_in_is_not_found(pool: PgPool) {
         "/.well-known/oauth-protected-resource/mcp",
         "/.well-known/oauth-authorization-server",
         "/oauth/authorize?response_type=code",
+        "/oauth/cli.json",
     ] {
         assert_eq!(
             get(&app, path).await.status,
@@ -273,7 +279,11 @@ async fn with_agent_access_off_sign_in_is_not_found(pool: PgPool) {
             "{path}"
         );
     }
-    for path in ["/oauth/token", "/oauth/revoke"] {
+    for path in [
+        "/oauth/token",
+        "/oauth/revoke",
+        "/oauth/device_authorization",
+    ] {
         let response = form(&app, path, &[("grant_type", "refresh_token")]).await;
         assert_eq!(response.status, StatusCode::NOT_FOUND, "{path}");
     }
@@ -972,4 +982,288 @@ async fn wrong_codes_are_limited_per_address(pool: PgPool) {
     assert_eq!(statuses[20], StatusCode::TOO_MANY_REQUESTS);
     // A real code from the same address still gets through
     tokens(&exchange(&app, &code).await);
+}
+
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+struct Started {
+    device_code: String,
+    user_code: String,
+}
+
+async fn start_device(app: &TestApp, client_id: &str) -> Started {
+    let response = form(
+        app,
+        "/oauth/device_authorization",
+        &[("client_id", client_id), ("scope", "whatomato")],
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+    assert_eq!(response.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.body["expires_in"], 600);
+    assert_eq!(response.body["interval"], 5);
+    let device_code = response.body["device_code"].as_str().unwrap().to_owned();
+    let user_code = response.body["user_code"].as_str().unwrap().to_owned();
+    assert!(Issued::DeviceCode.is(&device_code));
+    assert_eq!(response.body["verification_uri"], format!("{APP}/device"));
+    assert_eq!(
+        response.body["verification_uri_complete"],
+        format!("{APP}/device?code={user_code}")
+    );
+    assert!(
+        !response.body["verification_uri"]
+            .as_str()
+            .unwrap()
+            .contains(&device_code)
+    );
+    assert!(
+        !response.body["verification_uri_complete"]
+            .as_str()
+            .unwrap()
+            .contains(&device_code)
+    );
+    let canonical = super::device::canonical_user_code(&user_code).unwrap();
+    let device_hash = crate::agents::key::hash(&device_code);
+    let row = sqlx::query!(
+        "SELECT user_code_hash FROM oauth_device_codes WHERE device_code_hash = $1",
+        &device_hash
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.user_code_hash, crate::agents::key::hash(&canonical));
+    Started {
+        device_code,
+        user_code,
+    }
+}
+
+async fn poll_device(app: &TestApp, client_id: &str, device_code: &str) -> TestResponse {
+    form(
+        app,
+        "/oauth/token",
+        &[
+            ("grant_type", DEVICE_GRANT),
+            ("device_code", device_code),
+            ("client_id", client_id),
+        ],
+    )
+    .await
+}
+
+fn device_error(response: &TestResponse, error: &str) {
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.body
+    );
+    assert_eq!(response.body["error"], error);
+    assert_eq!(response.headers[header::CACHE_CONTROL], "no-store");
+}
+
+async fn whoami(app: &TestApp, bearer: &str) -> TestResponse {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "whoami", "arguments": {} }
+    });
+    let request = Request::post("/mcp")
+        .header(header::HOST, "localhost:5173")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-11-25")
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    app.send(request).await
+}
+
+#[sqlx::test]
+async fn a_device_code_waits_slows_expires_and_can_be_denied(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (_, session) = app.signed_in(EMAIL).await;
+    let started = start_device(&app, CLIENT).await;
+
+    device_error(
+        &poll_device(&app, CLIENT, &started.device_code).await,
+        "authorization_pending",
+    );
+    device_error(
+        &poll_device(&app, CLIENT, &started.device_code).await,
+        "slow_down",
+    );
+    // A different client can't collect it, and the code is still the owner's
+    device_error(
+        &poll_device(&app, LOCAL_CLIENT, &started.device_code).await,
+        "invalid_grant",
+    );
+
+    sqlx::query("UPDATE oauth_device_codes SET expires_at = now() - interval '1 second'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    device_error(
+        &poll_device(&app, CLIENT, &started.device_code).await,
+        "expired_token",
+    );
+
+    let second = start_device(&app, CLIENT).await;
+    let denied = app
+        .call(
+            Method::POST,
+            "/agents/device/deny",
+            Some(json!({ "user_code": second.user_code })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(denied.status, StatusCode::OK, "{}", denied.body);
+    device_error(
+        &poll_device(&app, CLIENT, &second.device_code).await,
+        "access_denied",
+    );
+}
+
+#[sqlx::test]
+async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (_, session) = app.signed_in(EMAIL).await;
+    let started = start_device(&app, CLIENT).await;
+    // Nothing exists until the CLI comes back for the tokens
+    assert_eq!(connections(&app, &session).await.len(), 0);
+
+    let checked = app
+        .call(
+            Method::POST,
+            "/agents/device/check",
+            Some(json!({ "user_code": started.user_code.to_lowercase() })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(checked.status, StatusCode::OK, "{}", checked.body);
+    assert_eq!(checked.body["status"], "ask");
+    assert_eq!(checked.body["client_name"], "Example App");
+    assert_eq!(checked.body["client_host"], "app.example");
+    assert_eq!(checked.body["user_code"], started.user_code);
+    assert_eq!(checked.body["can_add"], true);
+
+    let approved = app
+        .call(
+            Method::POST,
+            "/agents/device/approve",
+            Some(json!({
+                "user_code": started.user_code,
+                "password": PASSWORD,
+                "name": "CLI",
+                "grant": Preset::AskBeforeSending.grant(),
+            })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    assert_eq!(connections(&app, &session).await.len(), 0);
+    assert_eq!(app.emails_to(EMAIL).len(), 0);
+
+    let issued = poll_device(&app, CLIENT, &started.device_code).await;
+    let (access, refresh_token) = tokens(&issued);
+    assert_eq!(connections(&app, &session).await.len(), 1);
+    assert_eq!(connections(&app, &session).await[0]["name"], "CLI");
+    assert_eq!(app.emails_to(EMAIL).len(), 1);
+
+    let again = poll_device(&app, CLIENT, &started.device_code).await;
+    device_error(&again, "expired_token");
+
+    let me = whoami(&app, &access).await;
+    assert_eq!(me.status, StatusCode::OK, "{}", me.body);
+    assert_eq!(
+        me.body["result"]["structuredContent"]["connection_name"],
+        "CLI"
+    );
+
+    let rotated = refresh(&app, &refresh_token).await;
+    let (next, _) = tokens(&rotated);
+    assert_ne!(next, access);
+    assert_eq!(whoami(&app, &next).await.status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn a_user_code_tried_too_often_is_refused(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (_, session) = app.signed_in(EMAIL).await;
+    let started = start_device(&app, CLIENT).await;
+
+    for n in 1..=5 {
+        let response = app
+            .call(
+                Method::POST,
+                "/agents/device/check",
+                Some(json!({ "user_code": format!("BBBB-BBB{n}") })),
+                Some(&session),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{n}: {}", response.body);
+        assert_eq!(response.body["status"], "unknown");
+    }
+    let limited = app
+        .call(
+            Method::POST,
+            "/agents/device/check",
+            Some(json!({ "user_code": "CCCC-CCCC" })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+
+    // The real code was never a miss, so it still works
+    let checked = app
+        .call(
+            Method::POST,
+            "/agents/device/check",
+            Some(json!({ "user_code": started.user_code })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(checked.body["status"], "ask", "{}", checked.body);
+}
+
+#[sqlx::test]
+async fn the_cli_client_is_this_servers_own_document(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let id = format!("{APP}/oauth/cli.json");
+
+    let document = get(&app, "/oauth/cli.json").await;
+    assert_eq!(document.status, StatusCode::OK, "{}", document.body);
+    assert_eq!(document.body["client_id"], id);
+    assert_eq!(document.body["client_name"], "Whatomato CLI");
+    assert_eq!(document.body["token_endpoint_auth_method"], "none");
+
+    let started = start_device(&app, &id).await;
+    let (_, session) = app.signed_in(EMAIL).await;
+    let checked = app
+        .call(
+            Method::POST,
+            "/agents/device/check",
+            Some(json!({ "user_code": started.user_code })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(checked.body["client_name"], "Whatomato CLI");
+    assert_eq!(checked.body["is_local_only"], true);
+
+    let refused = form(
+        &app,
+        "/oauth/device_authorization",
+        &[("client_id", "https://unknown.example/client.json")],
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body["error"], "invalid_client");
+    let scoped = form(
+        &app,
+        "/oauth/device_authorization",
+        &[("client_id", CLIENT), ("scope", "other")],
+    )
+    .await;
+    assert_eq!(scoped.body["error"], "invalid_scope");
 }

@@ -16,6 +16,8 @@ pub enum Issued {
     Code,
     AccessToken,
     RefreshToken,
+    /// The device code a client polls with. The short user code is a different shape.
+    DeviceCode,
 }
 
 impl Issued {
@@ -25,6 +27,7 @@ impl Issued {
             Self::Code => "whatomato_ac_",
             Self::AccessToken => "whatomato_at_",
             Self::RefreshToken => "whatomato_rt_",
+            Self::DeviceCode => "whatomato_dc_",
         }
     }
 
@@ -109,7 +112,12 @@ mod tests {
 
     #[test]
     fn each_issued_kind_passes_only_for_itself() {
-        let kinds = [Issued::Code, Issued::AccessToken, Issued::RefreshToken];
+        let kinds = [
+            Issued::Code,
+            Issued::AccessToken,
+            Issued::RefreshToken,
+            Issued::DeviceCode,
+        ];
         for kind in kinds {
             let (value, stored) = kind.generate().unwrap();
             assert_eq!(stored, hash(&value));

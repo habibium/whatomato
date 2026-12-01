@@ -18,7 +18,9 @@ use subtle::ConstantTimeEq;
 use tower_governor::key_extractor::KeyExtractor;
 use uuid::Uuid;
 
-use super::{ACCESS_TTL, REFRESH_GRACE, REFRESH_TTL, REPLACED_KEPT_DAYS, SCOPE, is_our_resource};
+use super::{
+    ACCESS_TTL, REFRESH_GRACE, REFRESH_TTL, REPLACED_KEPT_DAYS, SCOPE, device, is_our_resource,
+};
 use crate::{
     agents::{
         Grant, alerts,
@@ -26,7 +28,7 @@ use crate::{
     },
     db::{
         agent_connections::{self, Credential, NewConnection},
-        agent_sign_ins::{self, SignIn},
+        agent_sign_ins,
         agent_tokens::{self, NewTokens},
     },
     email::templates::AgentAlert,
@@ -36,14 +38,15 @@ use crate::{
 };
 
 #[derive(Deserialize)]
-pub struct TokenRequest {
-    grant_type: Option<String>,
+pub(super) struct TokenRequest {
+    pub(super) grant_type: Option<String>,
     code: Option<String>,
     redirect_uri: Option<String>,
-    client_id: Option<String>,
+    pub(super) client_id: Option<String>,
     code_verifier: Option<String>,
     refresh_token: Option<String>,
-    resource: Option<String>,
+    pub(super) resource: Option<String>,
+    pub(super) device_code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,13 +54,19 @@ pub struct RevokeRequest {
     token: Option<String>,
 }
 
-/// An error as RFC 6749 section 5.2 shapes it
-enum Refused {
+/// An error as RFC 6749 section 5.2 shapes it, including the device-grant errors of RFC 8628
+pub(super) enum Refused {
     /// The code or refresh token doesn't work: wrong, used, expired, or not this client's
     Grant(&'static str),
     Request(&'static str),
     UnsupportedGrantType,
     Target,
+    AuthorizationPending,
+    SlowDown,
+    AccessDenied,
+    ExpiredToken,
+    InvalidClient(&'static str),
+    InvalidScope,
     Internal(AppError),
 }
 
@@ -74,9 +83,17 @@ impl IntoResponse for Refused {
             Self::Request(description) => ("invalid_request", description),
             Self::UnsupportedGrantType => (
                 "unsupported_grant_type",
-                "grant_type must be authorization_code or refresh_token",
+                "grant_type must be authorization_code, refresh_token or the device-code grant",
             ),
             Self::Target => ("invalid_target", "resource must be this server's /mcp URL"),
+            Self::AuthorizationPending => {
+                ("authorization_pending", "The owner hasn't allowed this yet")
+            }
+            Self::SlowDown => ("slow_down", "Poll no more often than interval says"),
+            Self::AccessDenied => ("access_denied", "The owner didn't allow the connection"),
+            Self::ExpiredToken => ("expired_token", "The device code has expired"),
+            Self::InvalidClient(description) => ("invalid_client", description),
+            Self::InvalidScope => ("invalid_scope", "scope must be whatomato"),
             Self::Internal(error) => return error.into_response(),
         };
         (
@@ -88,7 +105,7 @@ impl IntoResponse for Refused {
     }
 }
 
-const fn no_store() -> [(header::HeaderName, &'static str); 2] {
+pub(super) const fn no_store() -> [(header::HeaderName, &'static str); 2] {
     [
         (header::CACHE_CONTROL, "no-store"),
         (header::PRAGMA, "no-cache"),
@@ -106,6 +123,9 @@ pub async fn token(State(state): State<AppState>, request: Request) -> Response 
         Ok(form) => form,
         Err(refused) => return refused.into_response(),
     };
+    if form.grant_type.as_deref() == Some(super::DEVICE_GRANT) {
+        return device::poll(&state, &form, ip).await;
+    }
     let presented = match form.grant_type.as_deref() {
         Some("authorization_code") => form.code.as_deref().filter(|code| Issued::Code.is(code)),
         Some("refresh_token") => form
@@ -197,13 +217,13 @@ pub async fn revoke(State(state): State<AppState>, request: Request) -> Response
     }
 }
 
-fn client_ip(request: &Request) -> IpAddr {
+pub(super) fn client_ip(request: &Request) -> IpAddr {
     ClientIp
         .extract(request)
         .unwrap_or(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
 }
 
-async fn read<T: serde::de::DeserializeOwned>(
+pub(super) async fn read<T: serde::de::DeserializeOwned>(
     state: &AppState,
     request: Request,
 ) -> Result<T, Refused> {
@@ -219,20 +239,33 @@ async fn read<T: serde::de::DeserializeOwned>(
 }
 
 /// Counts a code or token that didn't work against the address it came from
-fn failed(state: &AppState, ip: IpAddr, refused: Refused) -> Response {
+pub(super) fn failed(state: &AppState, ip: IpAddr, refused: Refused) -> Response {
     match state.rate_limits.agent_key_failure(ip) {
         Ok(()) => refused.into_response(),
         Err(limited) => limited.into_response(),
     }
 }
 
-struct Tokens {
-    access: String,
-    refresh: String,
+pub(super) struct Tokens {
+    pub(super) access: String,
+    pub(super) refresh: String,
+}
+
+/// What the owner agreed to, whether by a code in the browser or a device code
+pub(super) struct Agreed {
+    pub(super) user_id: Uuid,
+    pub(super) client_id: String,
+    pub(super) client_name: String,
+    pub(super) connection_id: Option<Uuid>,
+    pub(super) name: Option<String>,
+    pub(super) grant: Option<serde_json::Value>,
 }
 
 /// Issues a pair for `connection_id` inside the caller's transaction
-async fn issue(transaction: &mut PgConnection, connection_id: Uuid) -> Result<Tokens, Refused> {
+pub(super) async fn issue(
+    transaction: &mut PgConnection,
+    connection_id: Uuid,
+) -> Result<Tokens, Refused> {
     let (access, access_hash) = Issued::AccessToken.generate()?;
     let (refresh, refresh_hash) = Issued::RefreshToken.generate()?;
     let now = Utc::now();
@@ -291,7 +324,15 @@ async fn exchange(
         ));
     }
 
-    let (connection_id, created) = connect(&mut transaction, &sign_in).await?;
+    let agreed = Agreed {
+        user_id: sign_in.user_id,
+        client_id: sign_in.client_id.clone(),
+        client_name: sign_in.client_name.clone(),
+        connection_id: sign_in.connection_id,
+        name: sign_in.name.clone(),
+        grant: sign_in.grant.clone(),
+    };
+    let (connection_id, created) = connect(&mut transaction, &agreed).await?;
     let tokens = issue(&mut transaction, connection_id).await?;
     agent_sign_ins::mark_used(&mut *transaction, sign_in.id, connection_id).await?;
     transaction.commit().await?;
@@ -301,23 +342,23 @@ async fn exchange(
     Ok(tokens)
 }
 
-/// The connection the code is for: the one it names, signed out of what it held, or a new one,
-/// whose name is handed back
-async fn connect(
+/// The connection the owner agreed to: the one they named, signed out of what it held, or a new
+/// one, whose name is handed back
+pub(super) async fn connect(
     transaction: &mut PgConnection,
-    sign_in: &SignIn,
+    agreed: &Agreed,
 ) -> Result<(Uuid, Option<String>), Refused> {
-    const GONE: Refused = Refused::Grant("The connection this code was for no longer exists");
-    if let (Some(name), Some(grant)) = (&sign_in.name, &sign_in.grant) {
+    const GONE: Refused = Refused::Grant("The connection this sign-in was for no longer exists");
+    if let (Some(name), Some(grant)) = (&agreed.name, &agreed.grant) {
         let grant = Grant::parse(grant).map_err(|_| GONE)?;
         let connection = agent_connections::create_in(
             transaction,
             NewConnection {
-                user_id: sign_in.user_id,
+                user_id: agreed.user_id,
                 name,
                 credential: Credential::SignIn {
-                    client_id: &sign_in.client_id,
-                    client_name: &sign_in.client_name,
+                    client_id: &agreed.client_id,
+                    client_name: &agreed.client_name,
                 },
                 grant: &grant,
                 expires_at: None,
@@ -329,10 +370,10 @@ async fn connect(
         ))?;
         return Ok((connection.id, Some(connection.name)));
     }
-    let id = sign_in.connection_id.ok_or(GONE)?;
-    let same_client = agent_connections::find(&mut *transaction, id, sign_in.user_id)
+    let id = agreed.connection_id.ok_or(GONE)?;
+    let same_client = agent_connections::find(&mut *transaction, id, agreed.user_id)
         .await?
-        .is_some_and(|connection| connection.client_id.as_deref() == Some(&sign_in.client_id));
+        .is_some_and(|connection| connection.client_id.as_deref() == Some(&agreed.client_id));
     if !same_client {
         return Err(GONE);
     }

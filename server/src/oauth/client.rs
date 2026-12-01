@@ -73,6 +73,11 @@ impl Client {
         asked.scheme() == "https" && self.redirect_uris.iter().any(|uri| uri == redirect_uri)
     }
 
+    #[must_use]
+    pub(crate) fn redirect_uris(&self) -> &[String] {
+        &self.redirect_uris
+    }
+
     /// Whether the app can only be reached on the user's own machine, where any program may claim
     /// to be it
     #[must_use]
@@ -91,6 +96,17 @@ fn is_loopback(url: &Url) -> bool {
             Some(Host::Ipv6(ip)) => ip.is_loopback(),
             None => false,
         }
+}
+
+/// The first-party CLI. Its id is this server's own document, so it is never fetched: a server
+/// on loopback would refuse its own address, and the CLI has to sign in there too.
+#[must_use]
+pub(crate) fn cli_client(issuer: &str) -> Client {
+    Client {
+        id: format!("{issuer}/oauth/cli.json"),
+        name: "Whatomato CLI".to_owned(),
+        redirect_uris: vec!["http://127.0.0.1/callback".to_owned()],
+    }
 }
 
 /// The host a `client_id` is published on, or the whole of it when it isn't a URL

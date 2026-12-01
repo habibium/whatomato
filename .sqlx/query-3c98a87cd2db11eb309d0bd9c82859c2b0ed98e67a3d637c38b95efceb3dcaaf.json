@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oauth_device_codes\n           SET status = 'approved', user_id = $2, connection_id = $3, name = $4, \"grant\" = $5\n           WHERE id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c98a87cd2db11eb309d0bd9c82859c2b0ed98e67a3d637c38b95efceb3dcaaf"
+}

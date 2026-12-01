@@ -120,6 +120,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/device/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow a device code
+         * @description Checks the code again, then the password or a passkey. The connection is made when the app
+         *     next polls, which it can do until the code expires; the owner is emailed about a new one then.
+         */
+        post: operations["approve_device_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/device/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a device code
+         * @description Looks up the code the app showed. Nothing is stored. A code tried too often is refused.
+         */
+        post: operations["check_device_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/device/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refuse a device code
+         * @description The app hears that the owner said no, the next time it polls.
+         */
+        post: operations["deny_device_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/files/{id}": {
         parameters: {
             query?: never;
@@ -1446,6 +1507,17 @@ export interface components {
         ApprovalKind: "send" | "schedule_create" | "schedule_update" | "react";
         /** @enum {string} */
         ApprovalStatus: "waiting" | "approved" | "rejected" | "expired";
+        ApproveDevice: components["schemas"]["Reauth"] & {
+            /**
+             * Format: uuid
+             * @description Sign in again to this connection, keeping its permissions. Left out for a new connection.
+             */
+            connection_id?: string | null;
+            grant?: null | components["schemas"]["Grant"];
+            /** @description A new connection's name, 1 to 60 characters */
+            name?: string | null;
+            user_code: string;
+        };
         ApproveRequest: {
             /**
              * @description The text to send instead of the agent's, checked as the scheduling form checks it. Left
@@ -1611,6 +1683,37 @@ export interface components {
         };
         /** @enum {string} */
         DeliveryState: "pending" | "sent" | "failed";
+        DeviceAnswered: {
+            /** @description What to tell the owner */
+            message: string;
+        };
+        DeviceAsk: {
+            /** @description Whether the account has room for another connection */
+            can_add: boolean;
+            /** @description The host the app's identity is published on, such as `claude.ai` */
+            client_host: string;
+            /** @description What the app calls itself, which anyone can claim */
+            client_name: string;
+            /** @description The connections this app already signed in to, which it can sign in to again */
+            connections: components["schemas"]["AgentConnection"][];
+            /** @description The app is reached only on this computer, where any program can claim to be it */
+            is_local_only: boolean;
+            /** @description The code, as `XXXX-XXXX`, so it can be checked against the one the app showed */
+            user_code: string;
+        };
+        /** @description What to do with a device code */
+        DeviceCheck: (components["schemas"]["DeviceAsk"] & {
+            /** @enum {string} */
+            status: "ask";
+        }) | {
+            message: string;
+            /** @enum {string} */
+            status: "unknown";
+        };
+        DeviceCode: {
+            /** @description The code the app showed, with or without the hyphen */
+            user_code: string;
+        };
         EmailAddress: {
             email: string;
         };
@@ -2661,6 +2764,210 @@ export interface operations {
             };
             /** @description It's no longer waiting; `details.status` says what it is now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_device_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveDevice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceAnswered"];
+                };
+            };
+            /** @description A field is missing or out of range, or the password or passkey is incorrect */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Agent access is off on this server, or the connection isn't one this app signed in to */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The account already has 20 connections */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The permissions have problems, under `details.grant`, or the code does, under `details.user_code` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_device_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceCode"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceCheck"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Agent access is off on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    deny_device_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceCode"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceAnswered"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Agent access is off on this server */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The code is wrong or has expired, under `details.user_code` */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

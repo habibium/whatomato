@@ -9,6 +9,7 @@ pub mod inbox_messages;
 pub mod instance_keys;
 pub mod message_history;
 pub mod message_templates;
+pub mod oauth_device_codes;
 pub mod outgoing_files;
 pub mod passkey_ceremonies;
 pub mod passkeys;
@@ -56,6 +57,7 @@ pub fn spawn_cleanup(pool: PgPool) {
                 agent_activity::delete_old(&pool),
                 agent_sign_ins::delete_expired(&pool),
                 agent_tokens::delete_expired(&pool),
+                oauth_device_codes::delete_expired(&pool),
                 outgoing_files::release_stale(&pool)
             ) {
                 Ok((
@@ -68,6 +70,7 @@ pub fn spawn_cleanup(pool: PgPool) {
                     activity,
                     agent_sign_ins,
                     agent_tokens,
+                    device_codes,
                     files,
                 )) => {
                     tracing::debug!(
@@ -80,10 +83,11 @@ pub fn spawn_cleanup(pool: PgPool) {
                         activity,
                         agent_sign_ins,
                         agent_tokens,
+                        device_codes,
                         files,
                         "deleted expired sessions, tokens, passkey ceremonies, challenges and \
-                         setups, expired agent approvals, sign-ins and tokens, dropped old \
-                         agent activity, and released files no send waits for"
+                         setups, expired agent approvals, sign-ins, tokens and device codes, \
+                         dropped old agent activity, and released files no send waits for"
                     );
                 }
                 Err(error) => {
