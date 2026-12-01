@@ -119,7 +119,9 @@ function Checked({
   onSubmit: (code: string) => void
 }) {
   const check = useQuery({
-    queryKey: ['agents', 'device', lookup.n, lookup.code],
+    // Not under ['agents']: approving invalidates that prefix, and checking a
+    // code that was just approved then looks like an unknown code.
+    queryKey: ['device-code', lookup.n, lookup.code],
     queryFn: async () => {
       const { data, response } = await api.POST('/api/agents/device/check', {
         body: { user_code: lookup.code },
