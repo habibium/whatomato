@@ -123,6 +123,7 @@ export default defineConfig({
             'agents/overview',
             'agents/whatsapp-mcp',
             'agents/connect',
+            'agents/cli',
             'agents/permissions',
             'agents/approvals',
             'agents/reading-chats',

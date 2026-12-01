@@ -3,7 +3,7 @@ title: Development
 description: Set up a working copy, run the server and the web app together, and find the commands the project uses.
 ---
 
-The source is at [github.com/habibium/whatomato](https://github.com/habibium/whatomato). It holds a Rust server in `server/`, a React web app in `web/`, and this documentation in `site/`.
+The source is at [github.com/habibium/whatomato](https://github.com/habibium/whatomato). It holds a Rust server in `server/`, a React web app in `web/`, the `whatomato` command in `cli/`, and this documentation in `site/`.
 
 ## Prerequisites
 
@@ -66,6 +66,6 @@ The changelog page is written from `CHANGELOG.md` when the site builds, so a rel
 
 ## Tests
 
-`cargo test --workspace` runs the server's tests. Tests that touch the database create a throwaway database each, on the server `DATABASE_URL` points at.
+`cargo test --workspace` runs the server's tests and the command-line tests. Server tests that touch the database create a throwaway database each, on the server `DATABASE_URL` points at.
 
 The web app has no test suite yet; `pnpm --dir web typecheck` and `pnpm --dir web lint` are its checks.
