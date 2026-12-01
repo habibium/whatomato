@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0] - 2026-12-01
+
+### Refactoring
+
+- The WhatsApp layer comes from whatsapp-core (c7b73d3)
+
+### Documentation
+
+- A page on whatsapp-mcp, for using WhatsApp with AI apps without a server (89046cb)
+
+### Maintenance
+
+- Whatsapp-rust 0.8.0 from crates.io (1a189b7)
+- Whatsapp-core from its v0.1.0 tag (9e7c4f0)
 ## [0.7.0] - 2026-11-30
 
 ### Features
