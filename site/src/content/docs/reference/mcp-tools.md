@@ -250,11 +250,13 @@ Waits for the next message in one chat, then returns it in the same shape as [`r
 | Input | Type | |
 | --- | --- | --- |
 | `recipient_type`, `recipient` | required | |
-| `after` | string | A message `id` from `read_messages` or from an earlier wait. Messages after it are returned, including ones already kept, so none is missed between calls. Leave it out to wait only for a message that isn't kept yet. |
+| `after` | string | A message `id` from `read_messages` or from an earlier wait. Messages kept after it are returned, including ones already kept, so none is missed between calls. Leave it out to wait only for a message that isn't kept yet. |
 | `timeout_seconds` | number | How long to wait, from 0 to 50. 25 when left out. 0 returns at once. |
 | `include_own` | boolean | Also return the owner's own messages. Left out, only other people's are returned. The connection's own sends are captured too, and would otherwise end the wait. |
 
-Returns `chat_name`, `messages` (oldest first), `timed_out`, `after`, `has_more` and `readable_since`. Pass the returned `after` on the next call.
+Returns `chat_name`, `messages` (in the order they were kept), `timed_out`, `after`, `has_more` and `readable_since`. Pass the returned `after` on the next call.
+
+A message WhatsApp delivers late is included even when its sent time is earlier than one already kept. Messages synced from the phone's history are not new arrivals, so a wait does not return them.
 
 When nothing arrives, `timed_out` is true, `messages` is empty, and `notice` says to call again. Messages already kept after `after` come back at once, without waiting.
 
