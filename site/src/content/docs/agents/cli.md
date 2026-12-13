@@ -83,6 +83,7 @@ Each command calls one tool. [The tool reference](/reference/mcp-tools/) describ
 | `chats list` | Chats it may read |
 | `chats find QUERY` | Chats whose name matches |
 | `messages read --type TYPE --recipient RECIPIENT` | Messages in one chat |
+| `messages wait --type TYPE --recipient RECIPIENT` | Wait for the next message in one chat. `--after` is a message id, `--timeout` is seconds (25 when left out, at most 50), and `--include-own` also returns your own messages |
 | `messages search QUERY` | Messages it may read. Add `--type` and `--recipient` together to stay in one chat |
 | `send --type TYPE --recipient RECIPIENT --body TEXT` | Send a message |
 | `react --type TYPE --recipient RECIPIENT --message-id ID --emoji EMOJI` | React. An empty emoji takes it back |
@@ -98,7 +99,7 @@ Each command calls one tool. [The tool reference](/reference/mcp-tools/) describ
 
 `--type` is `contact` or `group`. A contact's recipient is a phone number with its country code.
 
-A list takes `--limit` (1 to 50, 20 when left out) and `--offset`. `messages read` takes `--before` to go further back.
+A list takes `--limit` (1 to 50, 20 when left out) and `--offset`. `messages read` takes `--before` to go further back. `messages wait` takes `--after` so a message that arrives between a read and the wait is not missed. When nothing arrives it still exits 0, and the answer says to call it again.
 
 It prints the answer and exits. On a terminal the answer is a table, and a cell longer than 48 characters is cut short. `--json` prints the whole answer as JSON. A pipe receives JSON even without the flag.
 

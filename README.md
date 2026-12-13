@@ -308,7 +308,7 @@ Any change to a connection's permissions asks for your password or a passkey aga
 
 Reading is off unless the server runs with `AGENT_READING=on`. I keep it off on the hosted instance for now. With it on, each chat rule gets one more choice, "Read", and so does the default rule for all chats. No preset turns it on.
 
-A connection that may read a chat gets three more tools: `list_chats` for the chats with recent messages, `read_messages` for one chat, and `search_messages` to find text. How far back it reads is set per connection, from the last 7 days (the default) to everything Whatomato keeps. Reading sends no read receipt and doesn't mark anything as read on your phone.
+A connection that may read a chat gets four more tools: `list_chats` for the chats with recent messages, `read_messages` for one chat, `search_messages` to find text, and `wait_for_message` to wait for the next message in one chat. How far back it reads is set per connection, from the last 7 days (the default) to everything Whatomato keeps. Reading sends no read receipt and doesn't mark anything as read on your phone. A wait lasts 25 seconds unless the call says otherwise, and never more than 50, so the agent can call it again when nothing has arrived.
 
 What Whatomato keeps is chosen on the WhatsApp page under Message history. By default it keeps the last 7 days of the chats an agent may read, from when it was allowed. It can instead keep every chat for 30 days, 3 months, a year or everything, including the history your phone sends while linking. Message text is sealed with the encryption key, and search works on keyed hashes of it, so the text is never stored in the clear.
 

@@ -76,6 +76,9 @@ No permission lifts these.
 | Daily limit you can set for a chat | 1 to 200 |
 | Requests to `/mcp` a minute | 120 for each connection |
 | Chat searches a minute | 20 for each connection |
+| How long a wait for the next message lasts | 25 seconds when left out, at most 50 |
+| Waits for a message one connection may hold at once | 4 |
+| Waits for a message one WhatsApp account may hold at once | 8 |
 | Matches a chat search returns | 20 |
 | People tagged in one message | 50 |
 | Chats listed in one connection's permissions | 500 |
@@ -91,6 +94,8 @@ No permission lifts these.
 | Messages one search opens | 5,000 holding the query's terms, or the latest 3,000 for a two-letter query |
 
 Over a chat's daily limit, a send is refused rather than turned into a request. Creating a scheduled message also needs room under the 200 and under the chat's daily limit, even though nothing is sent yet.
+
+A wait for the next message stops at 50 seconds because the clients I connect stop a tool call at about a minute. The call can be made again.
 
 You can schedule a message more often than hourly yourself, from the web app.
 
