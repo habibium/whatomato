@@ -654,6 +654,7 @@ async fn the_owners_edit_makes_an_agents_schedule_the_owners(pool: PgPool) {
             user_id: owner,
             name: "Assistant",
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },

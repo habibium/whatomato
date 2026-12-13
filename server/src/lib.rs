@@ -7,6 +7,7 @@ mod db;
 pub mod email;
 mod error;
 mod extract;
+mod inbox_key;
 pub mod mcp;
 pub mod oauth;
 pub mod push;

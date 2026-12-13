@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE deliveries SET react_to = 'A1', body = '👍', held_quote = $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "45e82206ed75c7d3ae972e1c1ee194a1b2ad0d5bcb3662d7fd12a38a1b485a66"
+}

@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO inbox_messages\n             (account_id, chat_type, chat_id, message_id, from_me, sent_at, expires_at, live)\n         SELECT $1, chat_type, chat_id, message_id, from_me, sent_at, expires_at, false\n         FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::timestamptz[],\n                     $7::timestamptz[])\n              AS m (chat_type, chat_id, message_id, from_me, sent_at, expires_at)\n         ON CONFLICT DO NOTHING\n         RETURNING chat_type, chat_id, message_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chat_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inbox_messages",
+            "name": "chat_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "chat_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inbox_messages",
+            "name": "chat_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inbox_messages",
+            "name": "message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "BoolArray",
+        "TimestamptzArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "103251c7a9eb8f5b02b05398184c37806303d6ebe6ee7443ae3239ae151c235b"
+}

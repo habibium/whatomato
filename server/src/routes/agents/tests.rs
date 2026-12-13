@@ -66,6 +66,7 @@ async fn connection(app: &TestApp, owner: Uuid, name: &str) -> Uuid {
             user_id: owner,
             name,
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },

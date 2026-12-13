@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT account_id, chat_type, chat_id, message_id, from_me, sent_at, body, kept_seq AS seq\n         FROM inbox_messages\n         WHERE terms IS NULL\n         LIMIT $1",
+  "query": "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at,\n                m.kept_seq AS seq\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         WHERE a.user_id = $1 AND m.chat_type = 'contact' AND m.chat_id = $2\n         ORDER BY m.sent_at DESC, m.message_id DESC",
   "describe": {
     "columns": [
       {
@@ -71,17 +71,6 @@
       },
       {
         "ordinal": 6,
-        "name": "body",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "inbox_messages",
-            "name": "body"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
         "name": "seq",
         "type_info": "Int8",
         "origin": {
@@ -94,7 +83,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -104,9 +94,8 @@
       false,
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "49b3aea3f1371889ded59a283309985aea57013da6a4b02f1fb0f56311b63357"
+  "hash": "2d866bbc400793cf2243b78b96b8eccdbaaf84aaf1ea753dafacca771e51245c"
 }

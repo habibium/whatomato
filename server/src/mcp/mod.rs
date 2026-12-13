@@ -232,7 +232,9 @@ async fn bearer(State(state): State<AppState>, mut request: Request, next: Next)
     let Some(presented) = presented(request.headers()) else {
         return failed(&state, ip, has_header, NO_KEY);
     };
-    if let Err(limited) = state.rate_limits.agent_key_lookup(ip, presented.hash()) {
+    let lookup = presented.hash();
+    let signed_in = presented.is_token();
+    if let Err(limited) = state.rate_limits.agent_key_lookup(ip, &lookup) {
         return limited.into_response();
     }
     let caller = match authenticate(&state, presented).await {
@@ -240,7 +242,7 @@ async fn bearer(State(state): State<AppState>, mut request: Request, next: Next)
         Err(Refusal::Internal(error)) => return AppError::Db(error).into_response(),
         Err(Refusal::NoKey) => return failed(&state, ip, has_header, NO_KEY),
         // A client that signed in answers a 401 by signing in again, which wouldn't change this
-        Err(Refusal::Stopped(message)) if matches!(presented, Presented::Token(_)) => {
+        Err(Refusal::Stopped(message)) if signed_in => {
             return forbidden(&message);
         }
         Err(Refusal::Stopped(message)) => return unauthorized(&state, has_header, &message),
@@ -257,19 +259,22 @@ async fn bearer(State(state): State<AppState>, mut request: Request, next: Next)
     next.run(request).await
 }
 
-/// What came as `Authorization: Bearer`, hashed
-#[derive(Clone, Copy)]
+/// What came as `Authorization: Bearer`. The secret is dropped after the inbox key is unwrapped.
 enum Presented {
-    Key([u8; 32]),
+    Key(String),
     /// The access token of a client that signed in
-    Token([u8; 32]),
+    Token(String),
 }
 
 impl Presented {
-    const fn hash(&self) -> &[u8; 32] {
+    fn hash(&self) -> [u8; 32] {
         match self {
-            Self::Key(hash) | Self::Token(hash) => hash,
+            Self::Key(secret) | Self::Token(secret) => key::hash(secret),
         }
+    }
+
+    const fn is_token(&self) -> bool {
+        matches!(self, Self::Token(_))
     }
 }
 
@@ -282,29 +287,62 @@ fn presented(headers: &HeaderMap) -> Option<Presented> {
         .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
         .map(|(_, value)| value.trim())?;
     if key::is_access_key(value) {
-        Some(Presented::Key(key::hash(value)))
+        Some(Presented::Key(value.to_owned()))
     } else if Issued::AccessToken.is(value) {
-        Some(Presented::Token(key::hash(value)))
+        Some(Presented::Token(value.to_owned()))
     } else {
         None
     }
 }
 
 async fn authenticate(state: &AppState, presented: Presented) -> Result<Caller, Refusal> {
-    let found = match presented {
-        Presented::Key(hash) => agent_connections::find_by_key(&state.pool, &hash).await,
-        Presented::Token(hash) => agent_connections::find_by_token(&state.pool, &hash).await,
+    let hash = presented.hash();
+    let found = match &presented {
+        Presented::Key(_) => agent_connections::find_by_key(&state.pool, &hash).await,
+        Presented::Token(_) => agent_connections::find_by_token(&state.pool, &hash).await,
     }
     .map_err(Refusal::Internal)?
     .ok_or(Refusal::NoKey)?;
-    state.rate_limits.agent_key_worked(*presented.hash());
-    Caller::from_key_match(&state.app_url, found).map_err(|error| match error {
-        OpError::Refused {
-            code: "paused" | "expired",
-            ..
-        } => Refusal::Stopped(error.to_string()),
-        _ => Refusal::Unusable,
-    })
+    state.rate_limits.agent_key_worked(hash);
+    let mut caller =
+        Caller::from_key_match(&state.app_url, found).map_err(|error| match error {
+            OpError::Refused {
+                code: "paused" | "expired",
+                ..
+            } => Refusal::Stopped(error.to_string()),
+            _ => Refusal::Unusable,
+        })?;
+    match presented {
+        Presented::Key(secret) => {
+            let key = crate::db::inbox_keys::unlock_access_key(&state.pool, caller.id(), &secret)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(connection_id = %caller.id(), "couldn't unwrap an inbox key: {error:#}");
+                    Refusal::Unusable
+                })?;
+            caller.set_inbox_key(key);
+        }
+        Presented::Token(secret) => {
+            if let Some(wrap) = crate::db::agent_tokens::access_wrap(&state.pool, &hash)
+                .await
+                .map_err(Refusal::Internal)?
+            {
+                let stored = crate::db::inbox_keys::find(&state.pool, caller.id())
+                    .await
+                    .map_err(Refusal::Internal)?
+                    .ok_or(Refusal::Unusable)?;
+                let key = crate::inbox_key::InboxKey::open(
+                    caller.id(),
+                    &secret,
+                    &stored.public_key,
+                    &wrap,
+                )
+                .map_err(|_| Refusal::Unusable)?;
+                caller.set_inbox_key(key);
+            }
+        }
+    }
+    Ok(caller)
 }
 
 /// Counts a request without a usable key against its address, then refuses it

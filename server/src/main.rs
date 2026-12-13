@@ -68,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
         mailer.clone(),
         Arc::clone(&app_url),
     );
-    let (whatsapp, arrivals) = open_whatsapp(context, agent_reading, &pool, &cipher).await?;
+    let (whatsapp, arrivals) = open_whatsapp(context, agent_reading, &pool).await?;
     whatsapp.boot().await?;
     whatsapp.refresh_version_daily();
     let scheduler = Scheduler::spawn(
@@ -242,11 +242,9 @@ async fn open_whatsapp(
     context: Context,
     reading: bool,
     pool: &sqlx::PgPool,
-    cipher: &Cipher,
 ) -> anyhow::Result<(WhatsApp, Arrivals)> {
     let arrivals = Arrivals::default();
-    let whatsapp =
-        WhatsApp::new(with_inbox(context, reading, pool, cipher, arrivals.clone()).await?);
+    let whatsapp = WhatsApp::new(with_inbox(context, reading, pool, arrivals.clone()).await?);
     Ok((whatsapp, arrivals))
 }
 
@@ -255,13 +253,12 @@ async fn with_inbox(
     context: Context,
     reading: bool,
     pool: &sqlx::PgPool,
-    cipher: &Cipher,
     arrivals: Arrivals,
 ) -> anyhow::Result<Context> {
     if !reading {
         return Ok(context);
     }
-    let inbox = Inbox::start(pool.clone(), cipher.clone(), arrivals);
+    let inbox = Inbox::start(pool.clone(), arrivals);
     // Before any account connects, so its first messages aren't dropped as unreadable
     inbox.readers().reload(pool).await?;
     Ok(context.with_inbox(inbox))

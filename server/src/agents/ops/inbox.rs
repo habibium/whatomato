@@ -18,13 +18,13 @@ use crate::{
         decide::{Action, ChatRef, Facts, decide},
         grant::SendLevel,
     },
-    db::{inbox_messages, message_history, whatsapp_accounts, whatsapp_contacts},
+    db::{inbox_messages, inbox_seals, message_history, whatsapp_accounts, whatsapp_contacts},
     scheduler::{RecipientType, draft},
     state::AppState,
     whatsapp::{
         arrivals::{ChatKey, WAITS_PER_ACCOUNT, WAITS_PER_CONNECTION, WaitCap},
         contacts::open_names,
-        inbox::{Body, History, Kind, Reaction, open_body, terms},
+        inbox::{Body, History, Kind, Reaction, open_message},
         status::Status,
     },
 };
@@ -39,10 +39,9 @@ const WAIT_CHECK: Duration = Duration::from_secs(5);
 const NONE_YET: &str = "No message yet. Call wait_for_message again with this `after`, so a \
                         message that arrives between calls isn't missed.";
 
-/// The kept messages a search too short for terms opens at most, the latest first
+/// The kept messages one search opens at most, the latest first. There is no server-side index:
+/// opening them is what finds a match, and only this connection's key can.
 const SCAN_MAX: usize = 3000;
-/// The messages holding a query's terms that one search opens at most, the latest first
-const CANDIDATES_MAX: usize = 5000;
 /// Messages fetched at a time while searching
 const SEARCH_PAGE: usize = 250;
 /// Matches `search_messages` returns at most
@@ -417,10 +416,42 @@ pub(super) async fn readable_since(
     Ok(history.since(now).max(caller.grant.chats.reach.since(now)))
 }
 
-pub(super) fn opened(state: &AppState, message: &inbox_messages::Kept) -> Option<Body> {
-    open_body(&state.cipher, message)
-        .inspect_err(|error| tracing::error!("a kept WhatsApp message didn't open: {error:#}"))
+pub(super) fn opened(
+    caller: &Caller,
+    message: &inbox_messages::Kept,
+    parts: &[inbox_seals::Part],
+) -> Option<Body> {
+    let key = caller.inbox_key()?;
+    open_message(key, caller.id(), message, parts)
+        .inspect_err(|error| tracing::warn!("a kept WhatsApp message didn't open: {error:#}"))
         .ok()
+}
+
+pub(super) async fn parts_of(
+    state: &AppState,
+    caller: &Caller,
+    messages: &[inbox_messages::Kept],
+) -> Result<Vec<inbox_seals::Part>, OpError> {
+    let chat_types: Vec<String> = messages
+        .iter()
+        .map(|message| message.chat_type.clone())
+        .collect();
+    let chat_ids: Vec<String> = messages
+        .iter()
+        .map(|message| message.chat_id.clone())
+        .collect();
+    let message_ids: Vec<String> = messages
+        .iter()
+        .map(|message| message.message_id.clone())
+        .collect();
+    Ok(inbox_seals::parts(
+        &state.pool,
+        caller.id(),
+        &chat_types,
+        &chat_ids,
+        &message_ids,
+    )
+    .await?)
 }
 
 fn chat_type(stored: &str) -> Option<RecipientType> {
@@ -459,7 +490,7 @@ async fn run_list_chats(
     let grant = &caller.grant;
     let names = Names::load(state, caller).await?;
     let since = readable_since(state, caller).await?;
-    let chats = inbox_messages::chats(&state.pool, caller.user_id(), since)
+    let chats = inbox_messages::chats(&state.pool, caller.user_id(), caller.id(), since)
         .await?
         .into_iter()
         .filter_map(|chat| {
@@ -535,6 +566,7 @@ async fn run_read_messages(
     let since = readable_since(state, caller).await?;
     let scope = inbox_messages::Scope {
         user_id: caller.user_id(),
+        connection_id: caller.id(),
         chat: Some((recipient_type.as_str(), &recipient)),
         since,
     };
@@ -559,10 +591,11 @@ async fn run_read_messages(
     let mut has_more = kept.len() > limit as usize;
     kept.truncate(limit as usize);
 
+    let parts = parts_of(state, caller, &kept).await?;
     let mut messages = Vec::with_capacity(kept.len());
     let mut used = 0;
     for message in kept {
-        let Some(body) = opened(state, &message) else {
+        let Some(body) = opened(caller, &message, &parts) else {
             continue;
         };
         let size = body.text.as_ref().map_or(0, String::len);
@@ -667,19 +700,11 @@ async fn run_search_messages(
     let since = readable_since(state, caller).await?;
     let scope = inbox_messages::Scope {
         user_id,
+        connection_id: caller.id(),
         chat: chat
             .as_ref()
             .map(|(recipient_type, recipient)| (recipient_type.as_str(), recipient.as_str())),
         since,
-    };
-    let account_id = whatsapp_accounts::id_of_user(&state.pool, user_id).await?;
-    // A query too short for terms opens the latest messages instead
-    let query_terms =
-        account_id.and_then(|account_id| terms::of_query(&state.cipher, account_id, &query));
-    let opens_max = if query_terms.is_some() {
-        CANDIDATES_MAX
-    } else {
-        SCAN_MAX
     };
 
     let mut matches = Vec::new();
@@ -690,15 +715,11 @@ async fn run_search_messages(
     let page_size = i64::try_from(SEARCH_PAGE).unwrap_or(i64::MAX);
     'pages: loop {
         let cursor = before.as_ref().map(|(at, id)| (*at, id.as_str()));
-        let kept = match &query_terms {
-            Some(query_terms) => {
-                inbox_messages::matching(&state.pool, scope, query_terms, cursor, page_size).await?
-            }
-            None => inbox_messages::page(&state.pool, scope, cursor, page_size).await?,
-        };
+        let kept = inbox_messages::page(&state.pool, scope, cursor, page_size).await?;
+        let parts = parts_of(state, caller, &kept).await?;
         let last_page = kept.len() < SEARCH_PAGE;
         for message in kept {
-            if opened_count == opens_max {
+            if opened_count == SCAN_MAX {
                 searched_all = false;
                 break 'pages;
             }
@@ -710,7 +731,7 @@ async fn run_search_messages(
             if !grant.reads(recipient_type, &message.chat_id) {
                 continue;
             }
-            let Some(body) = opened(state, &message) else {
+            let Some(body) = opened(caller, &message, &parts) else {
                 continue;
             };
             let hit = [&body.text, &body.file_name]
@@ -789,25 +810,6 @@ async fn run_wait_for_message(
     ensure_may_read(state, caller, recipient_type, &recipient).await?;
 
     let since = readable_since(state, caller).await?;
-    let explicit = input
-        .after
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-    let mut mark = match explicit {
-        Some(id) => Some(
-            mark_of(
-                state,
-                caller.user_id(),
-                recipient_type,
-                &recipient,
-                since,
-                id,
-            )
-            .await?,
-        ),
-        None => None,
-    };
     let account_id = whatsapp_accounts::id_of_user(&state.pool, caller.user_id()).await?;
     // Subscribe before the snapshot, so a message saved while we read is still noticed.
     let mut notices = account_id.map(|account_id| {
@@ -817,9 +819,15 @@ async fn run_wait_for_message(
             chat_id: recipient.clone(),
         })
     });
-    if mark.is_none() {
-        mark = newest_mark(state, caller.user_id(), recipient_type, &recipient, since).await?;
-    }
+    let mut mark = starting_mark(
+        state,
+        caller,
+        recipient_type,
+        &recipient,
+        since,
+        input.after.as_deref(),
+    )
+    .await?;
 
     let deadline = Instant::now() + Duration::from_secs(u64::from(seconds));
     let mut permit = None;
@@ -874,6 +882,42 @@ async fn run_wait_for_message(
     }
 }
 
+/// The message to wait after: the one named, or the newest already kept when the call names none
+async fn starting_mark(
+    state: &AppState,
+    caller: &Caller,
+    recipient_type: RecipientType,
+    recipient: &str,
+    since: Option<DateTime<Utc>>,
+    after: Option<&str>,
+) -> Result<Option<Mark>, OpError> {
+    match after.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => Ok(Some(
+            mark_of(
+                state,
+                caller.user_id(),
+                caller.id(),
+                recipient_type,
+                recipient,
+                since,
+                id,
+            )
+            .await?,
+        )),
+        None => {
+            newest_mark(
+                state,
+                caller.user_id(),
+                caller.id(),
+                recipient_type,
+                recipient,
+                since,
+            )
+            .await
+        }
+    }
+}
+
 async fn ensure_may_read(
     state: &AppState,
     caller: &Caller,
@@ -909,6 +953,7 @@ fn wait_cap(cap: WaitCap) -> OpError {
 async fn mark_of(
     state: &AppState,
     user_id: Uuid,
+    connection_id: Uuid,
     recipient_type: RecipientType,
     recipient: &str,
     since: Option<DateTime<Utc>>,
@@ -916,6 +961,7 @@ async fn mark_of(
 ) -> Result<Mark, OpError> {
     let scope = inbox_messages::Scope {
         user_id,
+        connection_id,
         chat: Some((recipient_type.as_str(), recipient)),
         since,
     };
@@ -934,12 +980,14 @@ async fn mark_of(
 async fn newest_mark(
     state: &AppState,
     user_id: Uuid,
+    connection_id: Uuid,
     recipient_type: RecipientType,
     recipient: &str,
     since: Option<DateTime<Utc>>,
 ) -> Result<Option<Mark>, OpError> {
     let scope = inbox_messages::Scope {
         user_id,
+        connection_id,
         chat: Some((recipient_type.as_str(), recipient)),
         since,
     };
@@ -962,6 +1010,7 @@ async fn ready(
 ) -> Result<Option<WaitedMessages>, OpError> {
     let scope = inbox_messages::Scope {
         user_id: caller.user_id(),
+        connection_id: caller.id(),
         chat: Some((recipient_type.as_str(), recipient)),
         since,
     };
@@ -986,7 +1035,8 @@ async fn ready(
             message_id: message.message_id.clone(),
         });
     let names = Names::load(state, caller).await?;
-    let (messages, has_more) = present(state, &names, kept);
+    let parts = parts_of(state, caller, &kept).await?;
+    let (messages, has_more) = present(caller, &names, &parts, kept);
     if messages.is_empty() {
         if let Some(skip_to) = skip_to {
             *mark = Some(skip_to);
@@ -1005,15 +1055,16 @@ async fn ready(
 }
 
 fn present(
-    state: &AppState,
+    caller: &Caller,
     names: &Names,
+    parts: &[inbox_seals::Part],
     kept: Vec<inbox_messages::Kept>,
 ) -> (Vec<MessageView>, bool) {
     let mut has_more = kept.len() > PAGE_MAX as usize;
     let mut messages = Vec::new();
     let mut used = 0;
     for message in kept.into_iter().take(PAGE_MAX as usize) {
-        let Some(body) = opened(state, &message) else {
+        let Some(body) = opened(caller, &message, parts) else {
             continue;
         };
         let size = body.text.as_ref().map_or(0, String::len);

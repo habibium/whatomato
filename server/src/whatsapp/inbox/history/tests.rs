@@ -8,11 +8,15 @@ use whatsapp_rust::{
     HistorySyncAdmission, HistorySyncDecision, HistorySyncMetadata, prelude::wa, waproto,
 };
 
-use super::{Admission, context, import_chunk};
+use super::{Admission, import_compressed};
 use crate::{
-    crypto::Cipher,
-    db::{history_chunks, inbox_messages, message_history, whatsapp_accounts},
-    whatsapp::inbox::{History, Readers, open_body, terms},
+    agents::{Preset, grant::Scope, key::AccessKey},
+    db::{
+        agent_connections::{self, Credential, NewConnection},
+        inbox_messages, inbox_seals, message_history, whatsapp_accounts,
+    },
+    inbox_key::InboxKey,
+    whatsapp::inbox::{History, Readers, open_message},
 };
 
 const ADA: &str = "8801700000001";
@@ -207,18 +211,45 @@ async fn account(pool: &PgPool) -> (Uuid, Uuid) {
     (user_id, account.id)
 }
 
-async fn hold(pool: &PgPool, cipher: &Cipher, account_id: Uuid, message_id: &str) {
-    let sealed = cipher
-        .encrypt(&chunk(Utc::now()), &context(account_id, message_id))
-        .unwrap();
-    history_chunks::save(pool, account_id, message_id, &sealed)
+async fn reading_all(pool: &PgPool, user_id: Uuid, account_id: Uuid) -> (Readers, InboxKey, Uuid) {
+    let mut grant = Preset::AskBeforeSending.grant();
+    grant.chats.scope = Scope::All;
+    grant.chats.default.read = true;
+    let access = AccessKey::generate().unwrap();
+    let connection = agent_connections::create(
+        pool,
+        NewConnection {
+            user_id,
+            name: "Reader",
+            credential: Credential::Key {
+                secret: &access.value,
+                hash: &access.hash,
+                hint: &access.hint,
+            },
+            grant: &grant,
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let key = crate::db::inbox_keys::unlock_access_key(pool, connection.id, &access.value)
         .await
         .unwrap();
+    let readers = Readers::default();
+    readers.0.write().unwrap().readers.insert(
+        account_id,
+        vec![super::super::Reader {
+            connection_id: connection.id,
+            public_key: key.public_key().to_vec(),
+            grant,
+        }],
+    );
+    (readers, key, connection.id)
 }
 
 #[sqlx::test]
 async fn imports_a_held_chunk_once_and_counts_it(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
     // The group sender's number, as WhatsApp told the library
     sqlx::query!(
@@ -234,14 +265,13 @@ async fn imports_a_held_chunk_once_and_counts_it(pool: PgPool) {
     message_history::save(&pool, user_id, Some(30))
         .await
         .unwrap();
-    let readers = Readers::default();
-    readers.reload(&pool).await.unwrap();
+    let (readers, key, connection_id) = reading_all(&pool, user_id, account_id).await;
+    readers.set_history(account_id, History::Days(30));
 
-    hold(&pool, &cipher, account_id, "H1").await;
-    let chunk = history_chunks::oldest(&pool).await.unwrap().unwrap();
-    import_chunk(&pool, &cipher, &readers, chunk).await.unwrap();
+    import_compressed(&pool, &readers, account_id, chunk(Utc::now()))
+        .await
+        .unwrap();
 
-    assert!(history_chunks::oldest(&pool).await.unwrap().is_none());
     let import = whatsapp_accounts::history_import(&pool, user_id)
         .await
         .unwrap()
@@ -260,30 +290,70 @@ async fn imports_a_held_chunk_once_and_counts_it(pool: PgPool) {
 
     let scope = inbox_messages::Scope {
         user_id,
+        connection_id,
         chat: Some(("group", GROUP)),
         since: None,
     };
     let group = inbox_messages::page(&pool, scope, None, 10).await.unwrap();
-    let body = open_body(&cipher, &group[0]).unwrap();
+    let parts = inbox_seals::parts(
+        &pool,
+        connection_id,
+        &group
+            .iter()
+            .map(|message| message.chat_type.clone())
+            .collect::<Vec<_>>(),
+        &group
+            .iter()
+            .map(|message| message.chat_id.clone())
+            .collect::<Vec<_>>(),
+        &group
+            .iter()
+            .map(|message| message.message_id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .unwrap();
+    let body = open_message(&key, connection_id, &group[0], &parts).unwrap();
     assert_eq!(body.sender_number.as_deref(), Some(BOB));
 
-    // Its messages can be searched
     let everywhere = inbox_messages::Scope {
         user_id,
+        connection_id,
         chat: None,
         since: None,
     };
-    let query = terms::of_query(&cipher, account_id, "gold").unwrap();
-    let found = inbox_messages::matching(&pool, everywhere, &query, None, 10)
+    let found = inbox_messages::page(&pool, everywhere, None, 20)
         .await
         .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].chat_id, BOB);
+    let parts = inbox_seals::parts(
+        &pool,
+        connection_id,
+        &found
+            .iter()
+            .map(|message| message.chat_type.clone())
+            .collect::<Vec<_>>(),
+        &found
+            .iter()
+            .map(|message| message.chat_id.clone())
+            .collect::<Vec<_>>(),
+        &found
+            .iter()
+            .map(|message| message.message_id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .unwrap();
+    let gold = found.iter().any(|message| {
+        open_message(&key, connection_id, message, &parts)
+            .ok()
+            .and_then(|body| body.text)
+            .is_some_and(|text| text.to_lowercase().contains("gold"))
+    });
+    assert!(gold);
 
-    // The phone sending the same chunk again adds nothing
-    hold(&pool, &cipher, account_id, "H2").await;
-    let again = history_chunks::oldest(&pool).await.unwrap().unwrap();
-    import_chunk(&pool, &cipher, &readers, again).await.unwrap();
+    import_compressed(&pool, &readers, account_id, chunk(Utc::now()))
+        .await
+        .unwrap();
     let import = whatsapp_accounts::history_import(&pool, user_id)
         .await
         .unwrap()
@@ -292,25 +362,17 @@ async fn imports_a_held_chunk_once_and_counts_it(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_chunk_held_after_history_was_turned_off_is_dropped_unread(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
-    let (user_id, account_id) = account(&pool).await;
+async fn history_that_is_off_keeps_nothing(pool: PgPool) {
+    let (_user_id, account_id) = account(&pool).await;
     let readers = Readers::default();
-
-    hold(&pool, &cipher, account_id, "H1").await;
-    let chunk = history_chunks::oldest(&pool).await.unwrap().unwrap();
-    import_chunk(&pool, &cipher, &readers, chunk).await.unwrap();
-
-    assert!(history_chunks::oldest(&pool).await.unwrap().is_none());
-    let everywhere = inbox_messages::Scope {
-        user_id,
-        chat: None,
-        since: None,
-    };
-    assert!(
-        inbox_messages::page(&pool, everywhere, None, 10)
+    import_compressed(&pool, &readers, account_id, chunk(Utc::now()))
+        .await
+        .unwrap();
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM inbox_messages WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_one(&pool)
             .await
-            .unwrap()
-            .is_empty()
-    );
+            .unwrap();
+    assert_eq!(count, 0);
 }

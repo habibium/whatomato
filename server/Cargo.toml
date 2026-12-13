@@ -59,6 +59,7 @@ whatsapp-rust = { version = "0.8.0", default-features = false, features = ["toki
 whatsapp-core = { git = "https://github.com/habibium/whatsapp-mcp", tag = "v0.2.0", features = ["schemars", "sqlx", "utoipa"] }
 zeroize = "1"
 sunrise = "3"
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "x25519", "chacha", "getrandom"] }
 
 [dev-dependencies]
 # Already built for the WhatsApp library; here it compresses history fixtures

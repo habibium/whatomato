@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO inbox_seals\n             (account_id, chat_type, chat_id, message_id, connection_id, kind, seq, sealed)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "78f2a26d8c9f51ac17cff1e2955ae04e8318f19f338d09e0a7e59d2d61ee64ba"
+}

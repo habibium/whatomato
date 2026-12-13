@@ -91,7 +91,7 @@ async fn quoted(
     caller: &Caller,
     chat: ChatRef<'_>,
     reply_to: Option<&str>,
-) -> Result<Option<String>, OpError> {
+) -> Result<Option<Quoted>, OpError> {
     let Some(id) = reply_to.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
@@ -109,17 +109,38 @@ async fn quoted(
     }
     let scope = inbox_messages::Scope {
         user_id: caller.user_id(),
+        connection_id: caller.id(),
         chat: Some((chat.recipient_type.as_str(), chat.recipient)),
         since: caller.grant.chats.reach.since(Utc::now()),
     };
-    inbox_messages::find(&state.pool, scope, id)
+    let message = inbox_messages::find(&state.pool, scope, id)
         .await?
         .ok_or(OpError::NotFound(
             "The message `reply_to` names isn't kept in this chat, or is older than this \
              connection may read. Use an id that read_messages gave for the same chat, or send \
              without `reply_to`.",
         ))?;
-    Ok(Some(id.to_owned()))
+    let parts = super::inbox::parts_of(state, caller, std::slice::from_ref(&message)).await?;
+    let body = super::inbox::opened(caller, &message, &parts).ok_or_else(|| {
+        OpError::NotFound(
+            "The message `reply_to` names isn't kept in this chat, or is older than this \
+             connection may read. Use an id that read_messages gave for the same chat, or send \
+             without `reply_to`.",
+        )
+    })?;
+    Ok(Some(Quoted {
+        id: id.to_owned(),
+        sender_jid: body.sender_jid,
+        from_me: message.from_me,
+        text: body.text,
+    }))
+}
+
+struct Quoted {
+    id: String,
+    sender_jid: String,
+    from_me: bool,
+    text: Option<String>,
 }
 
 /// The numbers a send tags, each written as `@number` in its body. Only a group tags people.
@@ -236,7 +257,7 @@ async fn run_send(
         recipient: &recipient,
     };
     let mentions = tagged(input.recipient_type, &input.body, &input.mentions)?;
-    let reply_to = quoted(state, caller, chat, input.reply_to.as_deref()).await?;
+    let quoted_message = quoted(state, caller, chat, input.reply_to.as_deref()).await?;
     let known = chat_facts(state, caller, chat).await?;
     trace.chat(input.recipient_type, &recipient, known.name.as_deref());
     // Filled in before the lock, since it reads the database through the pool
@@ -261,50 +282,41 @@ async fn run_send(
     match decide(&grant, Action::Send(chat), &facts) {
         Decision::Deny(reason) => Err(caller.refused(reason)),
         Decision::Allow | Decision::AllowOwn => {
-            whatsapp_ready(state, caller.user_id())?;
-            let held = held(&mut transaction, state, caller, file.as_ref()).await?;
-            let delivery_id = deliveries::create(
-                &mut *transaction,
-                NewDelivery {
-                    user_id: caller.user_id(),
-                    scheduled_message_id: None,
-                    connection_id: Some(caller.id()),
+            let result = queue_message(
+                state,
+                &mut transaction,
+                caller,
+                Outgoing {
                     recipient_type: input.recipient_type,
                     recipient: &recipient,
-                    recipient_name: known.name.as_deref(),
+                    name: known.name.as_deref(),
                     body: &body,
-                    reply_to: reply_to.as_deref(),
                     mentions: &mentions,
-                    react_to: None,
+                    quoted: quoted_message.as_ref(),
+                    file: file.as_ref(),
                 },
             )
             .await?;
-            if let Some(held) = &held {
-                deliveries::attach_file(&mut *transaction, delivery_id, held.id).await?;
-            }
             transaction.commit().await?;
-            Ok(SendResult {
-                outcome: SendOutcome::Queued,
-                message: "The message is queued and goes out shortly. It hasn't been sent yet; \
-                          list_deliveries shows when it is.",
-                delivery_id: Some(delivery_id),
-                approval_id: None,
-                approval_url: None,
-            })
+            Ok(result)
         }
         Decision::Ask => {
-            let held = held(&mut transaction, state, caller, file.as_ref()).await?;
-            let request = Request::Send(SendRequest {
-                recipient_type: input.recipient_type,
-                recipient,
-                recipient_name: known.name,
-                body: input.body.trim().to_owned(),
-                timezone: input.timezone,
-                reply_to,
-                mentions,
-                file: held,
-            });
-            let approval = ask(&mut transaction, state, caller, &request).await?;
+            let approval = ask_to_send(
+                state,
+                &mut transaction,
+                caller,
+                PendingSend {
+                    recipient_type: input.recipient_type,
+                    body: input.body.trim().to_owned(),
+                    timezone: input.timezone,
+                    recipient,
+                    name: known.name,
+                    mentions,
+                    quoted: quoted_message.as_ref(),
+                    file: file.as_ref(),
+                },
+            )
+            .await?;
             transaction.commit().await?;
             tell_owner(state, caller, &approval).await;
             trace.asked = true;
@@ -319,6 +331,99 @@ async fn run_send(
             })
         }
     }
+}
+
+struct Outgoing<'a> {
+    recipient_type: RecipientType,
+    recipient: &'a str,
+    name: Option<&'a str>,
+    body: &'a str,
+    mentions: &'a [String],
+    quoted: Option<&'a Quoted>,
+    file: Option<&'a OutgoingFile>,
+}
+
+async fn queue_message(
+    state: &AppState,
+    transaction: &mut PgConnection,
+    caller: &Caller,
+    outgoing: Outgoing<'_>,
+) -> Result<SendResult, OpError> {
+    whatsapp_ready(state, caller.user_id())?;
+    let held = held(transaction, state, caller, outgoing.file).await?;
+    let delivery_id = deliveries::create(
+        &mut *transaction,
+        NewDelivery {
+            user_id: caller.user_id(),
+            scheduled_message_id: None,
+            connection_id: Some(caller.id()),
+            recipient_type: outgoing.recipient_type,
+            recipient: outgoing.recipient,
+            recipient_name: outgoing.name,
+            body: outgoing.body,
+            reply_to: outgoing.quoted.map(|quote| quote.id.as_str()),
+            mentions: outgoing.mentions,
+            react_to: None,
+        },
+    )
+    .await?;
+    if let Some(held) = &held {
+        deliveries::attach_file(&mut *transaction, delivery_id, held.id).await?;
+    }
+    if let Some(quote) = outgoing.quoted {
+        let sealed = crate::whatsapp::inbox::seal_held_quote(
+            &state.cipher,
+            delivery_id,
+            &crate::whatsapp::inbox::HeldQuote {
+                sender_jid: quote.sender_jid.clone(),
+                from_me: quote.from_me,
+                text: quote.text.clone(),
+            },
+        )?;
+        deliveries::set_held_quote(&mut *transaction, delivery_id, &sealed).await?;
+    }
+    Ok(SendResult {
+        outcome: SendOutcome::Queued,
+        message: "The message is queued and goes out shortly. It hasn't been sent yet; \
+                  list_deliveries shows when it is.",
+        delivery_id: Some(delivery_id),
+        approval_id: None,
+        approval_url: None,
+    })
+}
+
+struct PendingSend<'a> {
+    recipient_type: RecipientType,
+    body: String,
+    timezone: Option<String>,
+    recipient: String,
+    name: Option<String>,
+    mentions: Vec<String>,
+    quoted: Option<&'a Quoted>,
+    file: Option<&'a OutgoingFile>,
+}
+
+async fn ask_to_send(
+    state: &AppState,
+    transaction: &mut PgConnection,
+    caller: &Caller,
+    pending: PendingSend<'_>,
+) -> Result<crate::db::agent_approvals::Approval, OpError> {
+    let held = held(transaction, state, caller, pending.file).await?;
+    let request = Request::Send(SendRequest {
+        recipient_type: pending.recipient_type,
+        recipient: pending.recipient,
+        recipient_name: pending.name,
+        body: pending.body,
+        timezone: pending.timezone,
+        reply_to: pending.quoted.map(|quote| quote.id.clone()),
+        quote_sender: pending.quoted.map(|quote| quote.sender_jid.clone()),
+        quote_from_me: pending.quoted.is_some_and(|quote| quote.from_me),
+        quote_text: pending.quoted.and_then(|quote| quote.text.clone()),
+        mentions: pending.mentions,
+        file: held,
+    });
+    ask(transaction, state, caller, &request).await
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]

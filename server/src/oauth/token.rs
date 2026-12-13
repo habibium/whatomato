@@ -28,11 +28,13 @@ use crate::{
     },
     db::{
         agent_connections::{self, Credential, NewConnection},
-        agent_sign_ins,
-        agent_tokens::{self, NewTokens},
+        agent_sign_ins, agent_tokens,
+        agent_tokens::NewTokens,
+        inbox_keys,
     },
     email::templates::AgentAlert,
     error::AppError,
+    inbox_key::InboxKey,
     rate_limit::ClientIp,
     state::AppState,
 };
@@ -203,7 +205,9 @@ pub async fn revoke(State(state): State<AppState>, request: Request) -> Response
         let Some(connection_id) = agent_tokens::connection_of(&state.pool, &hash).await? else {
             return Ok(false);
         };
-        agent_tokens::delete_all(&state.pool, connection_id).await?;
+        let mut transaction = state.pool.begin().await?;
+        agent_tokens::delete_all(&mut transaction, connection_id).await?;
+        transaction.commit().await?;
         sqlx::Result::Ok(true)
     }
     .await;
@@ -261,13 +265,23 @@ pub(super) struct Agreed {
     pub(super) grant: Option<serde_json::Value>,
 }
 
-/// Issues a pair for `connection_id` inside the caller's transaction
+/// Issues a pair for `connection_id` inside the caller's transaction, wrapping `inbox` to both
+/// secrets. The same transaction replaces the public key when `store_public` is set, which is a
+/// new key pair after a lost chain.
 pub(super) async fn issue(
     transaction: &mut PgConnection,
     connection_id: Uuid,
+    inbox: &InboxKey,
+    store_public: bool,
 ) -> Result<Tokens, Refused> {
+    if store_public {
+        inbox_keys::forget(&mut *transaction, connection_id).await?;
+        inbox_keys::insert(&mut *transaction, connection_id, inbox.public_key(), None).await?;
+    }
     let (access, access_hash) = Issued::AccessToken.generate()?;
     let (refresh, refresh_hash) = Issued::RefreshToken.generate()?;
+    let access_wrap = inbox.wrap(connection_id, &access).map_err(Refused::from)?;
+    let refresh_wrap = inbox.wrap(connection_id, &refresh).map_err(Refused::from)?;
     let now = Utc::now();
     agent_tokens::insert(
         transaction,
@@ -277,10 +291,17 @@ pub(super) async fn issue(
             refresh_hash: &refresh_hash,
             access_expires_at: now + ACCESS_TTL,
             refresh_expires_at: now + REFRESH_TTL,
+            access_wrap: &access_wrap,
+            refresh_wrap: &refresh_wrap,
         },
     )
     .await?;
     Ok(Tokens { access, refresh })
+}
+
+/// A new inbox key. The caller has already dropped the previous one, or there never was one.
+pub(super) fn new_inbox_key() -> InboxKey {
+    InboxKey::generate()
 }
 
 const WRONG_CODE: &str = "The code is wrong, was used already or has expired";
@@ -298,7 +319,7 @@ async fn exchange(
         // Shown twice, so it was seen by someone else: what it led to stops working (OAuth 2.1,
         // section 4.1.3)
         if let Some(connection_id) = sign_in.connection_id {
-            agent_tokens::delete_all(&mut *transaction, connection_id).await?;
+            agent_tokens::delete_all(&mut transaction, connection_id).await?;
             transaction.commit().await?;
             tracing::warn!(%connection_id, "an authorization code was used twice; signed out");
         }
@@ -333,7 +354,8 @@ async fn exchange(
         grant: sign_in.grant.clone(),
     };
     let (connection_id, created) = connect(&mut transaction, &agreed).await?;
-    let tokens = issue(&mut transaction, connection_id).await?;
+    let inbox = new_inbox_key();
+    let tokens = issue(&mut transaction, connection_id, &inbox, true).await?;
     agent_sign_ins::mark_used(&mut *transaction, sign_in.id, connection_id).await?;
     transaction.commit().await?;
     if let Some(name) = created {
@@ -415,7 +437,7 @@ async fn refresh(
         Some(_) => {
             // A token already exchanged, shown again later: one of the two holders stole it, and
             // there's no telling which, so both are signed out
-            agent_tokens::delete_all(&mut *transaction, found.connection_id).await?;
+            agent_tokens::delete_all(&mut transaction, found.connection_id).await?;
             transaction.commit().await?;
             tracing::warn!(
                 connection_id = %found.connection_id,
@@ -424,7 +446,28 @@ async fn refresh(
             return Err(WRONG);
         }
     }
-    let tokens = issue(&mut transaction, found.connection_id).await?;
+    let refresh_secret = form
+        .refresh_token
+        .as_deref()
+        .filter(|token| !token.is_empty())
+        .ok_or(WRONG)?;
+    let (inbox, store_public) = match found.wrap.clone() {
+        Some(wrap) => {
+            let stored = inbox_keys::find(&mut *transaction, found.connection_id)
+                .await?
+                .ok_or(WRONG)?;
+            let inbox = InboxKey::open(
+                found.connection_id,
+                refresh_secret,
+                &stored.public_key,
+                &wrap,
+            )
+            .map_err(|_| WRONG)?;
+            (inbox, false)
+        }
+        None => (new_inbox_key(), true),
+    };
+    let tokens = issue(&mut transaction, found.connection_id, &inbox, store_public).await?;
     transaction.commit().await?;
     Ok(tokens)
 }

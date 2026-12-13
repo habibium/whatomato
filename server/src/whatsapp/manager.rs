@@ -13,15 +13,12 @@ use uuid::Uuid;
 use whatsapp_rust::version;
 
 use super::{
-    inbox::{Body, History, open_body},
+    inbox::History,
     media::OutgoingFile,
     status::{Status, StopReason},
     supervisor::{self, Context, Extras, Handle, Quote, ReactTarget, Recipient, SendFailure},
 };
-use crate::db::{
-    inbox_messages,
-    whatsapp_accounts::{self, Account},
-};
+use crate::db::whatsapp_accounts::{self, Account};
 
 /// Between two accounts connecting at boot, so a restart doesn't dial every account at once
 const BOOT_SPACING: Duration = Duration::from_secs(2);
@@ -161,7 +158,7 @@ impl WhatsApp {
         let _ = self.may_connect.subscribe().wait_for(|open| *open).await;
     }
 
-    /// Sends `body` from `user_id`'s account, quoting `reply_to` and tagging the numbers in
+    /// Sends `body` from `user_id`'s account, quoting `quote` and tagging the numbers in
     /// `mentions`, as the caption of `file` when there is one, and answers once WhatsApp has
     /// acknowledged it
     ///
@@ -172,17 +169,13 @@ impl WhatsApp {
         user_id: Uuid,
         to: Recipient,
         body: String,
-        reply_to: Option<String>,
+        quote: Option<Quote>,
         mentions: Vec<String>,
         file: Option<OutgoingFile>,
     ) -> Result<(), SendFailure> {
         let handle = self.lock().get(&user_id).cloned();
         let Some(handle) = handle else {
             return Err(SendFailure::NotLinked);
-        };
-        let quote = match reply_to {
-            Some(message_id) => self.quote(user_id, &to, message_id).await,
-            None => None,
         };
         handle
             .send_text(
@@ -206,58 +199,23 @@ impl WhatsApp {
         user_id: Uuid,
         to: Recipient,
         message_id: String,
+        from_me: bool,
+        sender_jid: String,
         emoji: String,
     ) -> Result<(), SendFailure> {
         let handle = self.lock().get(&user_id).cloned();
         let Some(handle) = handle else {
             return Err(SendFailure::NotLinked);
         };
-        let (kept, body) = self
-            .kept(user_id, &to, &message_id)
-            .await
-            .ok_or(SendFailure::TargetGone)?;
+        if sender_jid.is_empty() {
+            return Err(SendFailure::TargetGone);
+        }
         let target = ReactTarget {
             message_id,
-            from_me: kept.from_me,
-            sender_jid: body.sender_jid,
+            from_me,
+            sender_jid,
         };
         handle.react(to, target, emoji).await
-    }
-
-    /// The kept message a reply quotes. One no longer kept leaves the reply an ordinary message.
-    async fn quote(&self, user_id: Uuid, to: &Recipient, message_id: String) -> Option<Quote> {
-        let (_, body) = self.kept(user_id, to, &message_id).await?;
-        Some(Quote {
-            message_id,
-            sender_jid: body.sender_jid,
-            text: body.text,
-        })
-    }
-
-    /// A message kept in the chat `to` names, opened
-    async fn kept(
-        &self,
-        user_id: Uuid,
-        to: &Recipient,
-        message_id: &str,
-    ) -> Option<(inbox_messages::Kept, Body)> {
-        let (kind, chat) = match to {
-            Recipient::Number(number) | Recipient::ExactNumber(number) => ("contact", number),
-            Recipient::Group(id) => ("group", id),
-        };
-        let scope = inbox_messages::Scope {
-            user_id,
-            chat: Some((kind, chat)),
-            since: None,
-        };
-        let kept = inbox_messages::find(&self.context.pool, scope, message_id)
-            .await
-            .inspect_err(|error| tracing::warn!(%user_id, ?error, "couldn't look up a message"))
-            .ok()??;
-        let body = open_body(&self.context.cipher, &kept)
-            .inspect_err(|error| tracing::warn!(%user_id, "a kept message didn't open: {error:#}"))
-            .ok()?;
-        Some((kept, body))
     }
 
     /// Gives `user_id` a supervisor in `status` with no client behind it, so tests can see an

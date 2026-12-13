@@ -1,14 +1,16 @@
 //! The phone's message history.
 //!
-//! WhatsApp sends it in chunks once the device links. Each chunk is sealed into Postgres before
-//! WhatsApp is told it arrived, then imported into the inbox apart from the receive path, so a
-//! restart part way through loses nothing.
+//! WhatsApp sends it in chunks once the device links. The chunk is parsed while it is in memory
+//! and each message is sealed to the connections that may already read its chat. The raw chunk is
+//! not stored: a crash before that write loses it, the same as a live message.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use chrono::Utc;
 use sqlx::PgPool;
-use tokio::sync::Notify;
 use uuid::Uuid;
 use whatsapp_core::history::{Imported, parse};
 use whatsapp_rust::{
@@ -16,28 +18,21 @@ use whatsapp_rust::{
     prelude::wa,
 };
 
-use super::{Body, Chat, Readers, named, seal_body, terms};
+use super::{Body, Chat, Readers, named};
 use crate::{
-    crypto::Cipher,
-    db::{history_chunks, inbox_messages, whatsapp_accounts},
+    db::{inbox_messages, inbox_seals, whatsapp_accounts},
+    inbox_key::{self, SealRef},
     scheduler::RecipientType,
 };
 
-/// How long the import waits before looking again after a failure, or for a chunk it wasn't woken
-/// for
-const RETRY: Duration = Duration::from_secs(30);
 /// Messages written in one statement
 const BATCH: usize = 500;
-/// Messages kept before terms existed, indexed in one pass
-const INDEX_BATCH: i64 = 200;
 
-/// Holds an account's history chunks until they're imported
+/// Parses history while the chunk is still in memory
 pub struct Capture {
     pub(super) account_id: Uuid,
     pub(super) pool: PgPool,
-    pub(super) cipher: Cipher,
     pub(super) readers: Readers,
-    pub(super) imports: Arc<Notify>,
 }
 
 #[async_trait::async_trait]
@@ -63,13 +58,57 @@ impl HistorySyncCaptureHook for Capture {
         if !holds_messages || !self.readers.history(self.account_id).every_chat() {
             return Ok(());
         }
-        let sealed = self
-            .cipher
-            .encrypt(compressed, &context(self.account_id, message_id))?;
-        history_chunks::save(&self.pool, self.account_id, message_id, &sealed).await?;
-        self.imports.notify_one();
+        if let Err(error) = import_compressed(
+            &self.pool,
+            &self.readers,
+            self.account_id,
+            compressed.to_vec(),
+        )
+        .await
+        {
+            tracing::warn!(
+                account_id = %self.account_id,
+                message_id,
+                "couldn't keep WhatsApp history: {error:#}"
+            );
+        }
         Ok(())
     }
+}
+
+/// Parses `compressed` and seals the messages a connection can already read.
+pub(super) async fn import_compressed(
+    pool: &PgPool,
+    readers: &Readers,
+    account_id: Uuid,
+    compressed: Vec<u8>,
+) -> anyhow::Result<u64> {
+    if !readers.history(account_id).every_chat() {
+        return Ok(0);
+    }
+    let own = whatsapp_accounts::phone_number(pool, account_id)
+        .await?
+        .map_or_default(|number| format!("{number}@s.whatsapp.net"));
+    let since = readers.history(account_id).since(Utc::now());
+    let parsed = tokio::task::spawn_blocking(move || parse(&compressed, since, &own)).await?;
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            tracing::warn!(%account_id, "dropped WhatsApp history that didn't parse: {error}");
+            return Ok(0);
+        }
+    };
+    let imported = keep(pool, readers, account_id, parsed.messages).await?;
+    whatsapp_accounts::add_history_import(
+        pool,
+        account_id,
+        parsed
+            .progress
+            .and_then(|progress| i32::try_from(progress).ok()),
+        i64::try_from(imported).unwrap_or(i64::MAX),
+    )
+    .await?;
+    Ok(imported)
 }
 
 /// Acknowledges history unread for an owner who doesn't keep it, as skipping it always did
@@ -88,90 +127,10 @@ impl HistorySyncAdmission for Admission {
     }
 }
 
-fn context(account_id: Uuid, message_id: &str) -> Vec<u8> {
-    [
-        b"history:".as_slice(),
-        account_id.as_bytes(),
-        b":",
-        message_id.as_bytes(),
-    ]
-    .concat()
-}
-
-/// Imports held chunks one at a time, oldest first, for as long as the server runs
-pub(super) async fn import(pool: PgPool, cipher: Cipher, readers: Readers, imports: Arc<Notify>) {
-    loop {
-        match history_chunks::oldest(&pool).await {
-            Ok(Some(chunk)) => {
-                let (account_id, message_id) = (chunk.account_id, chunk.message_id.clone());
-                if let Err(error) = import_chunk(&pool, &cipher, &readers, chunk).await {
-                    tracing::warn!(%account_id, message_id, "couldn't import WhatsApp history: {error:#}");
-                    tokio::time::sleep(RETRY).await;
-                }
-            }
-            Ok(None) => {
-                tokio::select! {
-                    () = imports.notified() => {}
-                    () = tokio::time::sleep(RETRY) => {}
-                }
-            }
-            Err(error) => {
-                tracing::warn!(?error, "couldn't look for WhatsApp history to import");
-                tokio::time::sleep(RETRY).await;
-            }
-        }
-    }
-}
-
-async fn import_chunk(
-    pool: &PgPool,
-    cipher: &Cipher,
-    readers: &Readers,
-    chunk: history_chunks::Chunk,
-) -> anyhow::Result<()> {
-    let account_id = chunk.account_id;
-    let history = readers.history(account_id);
-    let opened = cipher.decrypt(&chunk.sealed, &context(account_id, &chunk.message_id));
-    let compressed = match opened {
-        Ok(compressed) if history.every_chat() => compressed,
-        // Turned off since it arrived, or sealed under another key: nothing to keep either way
-        _ => {
-            history_chunks::delete(pool, account_id, &chunk.message_id).await?;
-            return Ok(());
-        }
-    };
-    let own = whatsapp_accounts::phone_number(pool, account_id)
-        .await?
-        .map_or_default(|number| format!("{number}@s.whatsapp.net"));
-    let since = history.since(Utc::now());
-    let parsed = tokio::task::spawn_blocking(move || parse(&compressed, since, &own)).await?;
-    let parsed = match parsed {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            // A chunk that doesn't parse never will
-            tracing::warn!(%account_id, "dropped WhatsApp history that didn't parse: {error}");
-            history_chunks::delete(pool, account_id, &chunk.message_id).await?;
-            return Ok(());
-        }
-    };
-    let imported = keep(pool, cipher, account_id, parsed.messages).await?;
-    whatsapp_accounts::add_history_import(
-        pool,
-        account_id,
-        parsed
-            .progress
-            .and_then(|progress| i32::try_from(progress).ok()),
-        i64::try_from(imported).unwrap_or(i64::MAX),
-    )
-    .await?;
-    history_chunks::delete(pool, account_id, &chunk.message_id).await?;
-    Ok(())
-}
-
 /// Seals and writes imported messages, and says how many weren't kept already
 async fn keep(
     pool: &PgPool,
-    cipher: &Cipher,
+    readers: &Readers,
     account_id: Uuid,
     messages: Vec<Imported>,
 ) -> anyhow::Result<u64> {
@@ -197,21 +156,94 @@ async fn keep(
                 },
             };
         }
+        if readers.recipients(account_id, chat.0, &chat.1).is_empty() {
+            continue;
+        }
         named_messages.push((chat, message));
     }
 
-    let mut imported = 0;
+    let mut imported = 0_u64;
     let mut remaining = named_messages.into_iter().peekable();
     while remaining.peek().is_some() {
         let batch: Vec<_> = remaining.by_ref().take(BATCH).collect();
-        let cipher = cipher.clone();
-        let sealed =
-            tokio::task::spawn_blocking(move || seal_batch(&cipher, account_id, batch)).await??;
-        let saved = inbox_messages::save_many(pool, account_id, &sealed).await?;
-        // Already on the phone. A wait only hears a message kept as it arrived.
-        imported += saved;
+        // Already on the phone. `save_many` marks the rows not live, so a wait does not hear them.
+        imported += write_batch(pool, readers, account_id, batch).await?;
     }
     Ok(imported)
+}
+
+async fn write_batch(
+    pool: &PgPool,
+    readers: &Readers,
+    account_id: Uuid,
+    batch: Vec<((RecipientType, String), Imported)>,
+) -> anyhow::Result<u64> {
+    let mut rows = inbox_messages::NewMessages::default();
+    let mut bodies = Vec::with_capacity(batch.len());
+    for ((recipient_type, id), message) in batch {
+        let record = Body::from(message.body);
+        rows.push(&inbox_messages::NewMessage {
+            account_id,
+            chat_type: recipient_type.as_str(),
+            chat_id: &id,
+            message_id: &message.message_id,
+            from_me: message.from_me,
+            sent_at: message.sent_at,
+            expires_at: message.expires_at,
+        });
+        bodies.push((
+            recipient_type,
+            id,
+            message.message_id,
+            serde_json::to_vec(&record)?,
+        ));
+    }
+    let inserted: HashSet<_> = inbox_messages::save_many(pool, account_id, &rows)
+        .await?
+        .into_iter()
+        .map(|row| (row.chat_type, row.chat_id, row.message_id))
+        .collect();
+    let mut count = 0_u64;
+    for (recipient_type, id, message_id, plaintext) in bodies {
+        if !inserted.contains(&(
+            recipient_type.as_str().to_owned(),
+            id.clone(),
+            message_id.clone(),
+        )) {
+            continue;
+        }
+        count += 1;
+        for (connection_id, public_key) in readers.recipients(account_id, recipient_type, &id) {
+            let sealed = inbox_key::seal(
+                &public_key,
+                SealRef {
+                    account_id,
+                    chat_type: recipient_type.as_str(),
+                    chat_id: &id,
+                    message_id: &message_id,
+                    connection_id,
+                    kind: "body",
+                    seq: 0,
+                },
+                &plaintext,
+            )?;
+            inbox_seals::insert_body(
+                pool,
+                account_id,
+                recipient_type.as_str(),
+                &id,
+                &message_id,
+                inbox_seals::NewSeal {
+                    connection_id,
+                    kind: "body",
+                    seq: 0,
+                    sealed: &sealed,
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(count)
 }
 
 /// The number behind a LID, remembered for the rest of the chunk
@@ -229,61 +261,6 @@ async fn number_of(
         .map(|(_, number)| number);
     names.insert(lid.to_owned(), found.clone());
     Ok(found)
-}
-
-fn seal_batch(
-    cipher: &Cipher,
-    account_id: Uuid,
-    batch: Vec<((RecipientType, String), Imported)>,
-) -> anyhow::Result<inbox_messages::NewMessages> {
-    let mut sealed = inbox_messages::NewMessages::default();
-    for ((recipient_type, id), message) in batch {
-        let record = Body::from(message.body);
-        let body = seal_body(
-            cipher,
-            account_id,
-            (recipient_type, &id),
-            &message.message_id,
-            &record,
-        )?;
-        let terms = terms::of_body(cipher, account_id, &record);
-        sealed.push(&inbox_messages::NewMessage {
-            account_id,
-            chat_type: recipient_type.as_str(),
-            chat_id: &id,
-            message_id: &message.message_id,
-            from_me: message.from_me,
-            sent_at: message.sent_at,
-            expires_at: message.expires_at,
-            body: &body,
-            terms: &terms,
-        });
-    }
-    Ok(sealed)
-}
-
-/// Gives terms to the messages kept before terms existed, then stops
-pub(super) async fn index(pool: PgPool, cipher: Cipher) {
-    loop {
-        let batch = match inbox_messages::without_terms(&pool, INDEX_BATCH).await {
-            Ok(batch) if batch.is_empty() => return,
-            Ok(batch) => batch,
-            Err(error) => {
-                tracing::warn!(?error, "couldn't look for kept messages to index");
-                tokio::time::sleep(RETRY).await;
-                continue;
-            }
-        };
-        for message in batch {
-            // One that doesn't open is still given terms, or it would be picked again forever
-            let terms = super::open_body(&cipher, &message)
-                .map_or_default(|body| terms::of_body(&cipher, message.account_id, &body));
-            if let Err(error) = inbox_messages::set_terms(&pool, &message, &terms).await {
-                tracing::warn!(?error, "couldn't index a kept message");
-                tokio::time::sleep(RETRY).await;
-            }
-        }
-    }
 }
 
 #[cfg(test)]

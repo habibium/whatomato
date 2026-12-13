@@ -14,8 +14,8 @@ use whatsapp_rust::{
 };
 
 use super::{
-    Body, Change, Chat, Feed, History, Kind, Reaction, Readers, WINDOW_DAYS, apply, open_body,
-    sweep, terms,
+    Body, Change, Chat, Feed, History, Kind, Reaction, Readers, WINDOW_DAYS, apply, open_message,
+    sweep,
 };
 use crate::{
     agents::{
@@ -63,9 +63,58 @@ fn reading(chats: &[&str]) -> Grant {
     grant
 }
 
+async fn with_reader(
+    pool: &PgPool,
+    user_id: Uuid,
+    account_id: Uuid,
+    grant: Grant,
+) -> (Readers, crate::inbox_key::InboxKey, Uuid) {
+    let access = crate::agents::key::AccessKey::generate().unwrap();
+    let connection = crate::db::agent_connections::create(
+        pool,
+        crate::db::agent_connections::NewConnection {
+            user_id,
+            name: "Reader",
+            credential: crate::db::agent_connections::Credential::Key {
+                secret: &access.value,
+                hash: &access.hash,
+                hint: &access.hint,
+            },
+            grant: &grant,
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let key = crate::db::inbox_keys::unlock_access_key(pool, connection.id, &access.value)
+        .await
+        .unwrap();
+    let readers = Readers::default();
+    readers.0.write().unwrap().readers.insert(
+        account_id,
+        vec![super::Reader {
+            connection_id: connection.id,
+            public_key: key.public_key().to_vec(),
+            grant,
+        }],
+    );
+    (readers, key, connection.id)
+}
+
 fn readers(account_id: Uuid, grants: Vec<Grant>) -> Readers {
     let readers = Readers::default();
-    readers.0.write().unwrap().grants.insert(account_id, grants);
+    readers.0.write().unwrap().readers.insert(
+        account_id,
+        grants
+            .into_iter()
+            .map(|grant| super::Reader {
+                connection_id: Uuid::nil(),
+                public_key: Vec::new(),
+                grant,
+            })
+            .collect(),
+    );
     readers
 }
 
@@ -151,18 +200,35 @@ fn arrived(chat: Chat, id: &str, text: &str) -> Change {
     }
 }
 
-fn scope<'a>(user_id: Uuid, kind: &'a str, chat: &'a str) -> inbox_messages::Scope<'a> {
+fn scope<'a>(
+    user_id: Uuid,
+    connection_id: Uuid,
+    kind: &'a str,
+    chat: &'a str,
+) -> inbox_messages::Scope<'a> {
     inbox_messages::Scope {
         user_id,
+        connection_id,
         chat: Some((kind, chat)),
         since: None,
     }
 }
 
 async fn kept(pool: &PgPool, user_id: Uuid, number: &str) -> Vec<inbox_messages::Kept> {
-    inbox_messages::page(pool, scope(user_id, "contact", number), None, 50)
-        .await
-        .unwrap()
+    sqlx::query_as!(
+        inbox_messages::Kept,
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at,
+                m.kept_seq AS seq
+         FROM inbox_messages m
+         JOIN whatsapp_accounts a ON a.id = m.account_id
+         WHERE a.user_id = $1 AND m.chat_type = 'contact' AND m.chat_id = $2
+         ORDER BY m.sent_at DESC, m.message_id DESC",
+        user_id,
+        number,
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 #[test]
@@ -294,21 +360,14 @@ fn a_disappearing_message_carries_its_end() {
 
 #[sqlx::test]
 async fn keeps_edits_and_removes_what_arrives(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
-    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let (readers, key, connection_id) =
+        with_reader(&pool, user_id, account_id, reading(&[ADA])).await;
     let ada = || Chat::Number(ADA.to_owned());
     let run = async |change| {
-        apply(
-            &pool,
-            &cipher,
-            &readers,
-            &Arrivals::default(),
-            account_id,
-            change,
-        )
-        .await
-        .unwrap();
+        apply(&pool, &readers, &Arrivals::default(), account_id, change)
+            .await
+            .unwrap();
     };
 
     run(arrived(ada(), "A1", "Hello")).await;
@@ -326,15 +385,29 @@ async fn keeps_edits_and_removes_what_arrives(pool: PgPool) {
         mentions: Vec::new(),
     })
     .await;
-    let first = inbox_messages::find(&pool, scope(user_id, "contact", ADA), "A1")
+    let first = inbox_messages::find(&pool, scope(user_id, connection_id, "contact", ADA), "A1")
         .await
         .unwrap()
         .unwrap();
-    let body = open_body(&cipher, &first).unwrap();
+    let parts = crate::db::inbox_seals::parts(
+        &pool,
+        connection_id,
+        std::slice::from_ref(&first.chat_type),
+        std::slice::from_ref(&first.chat_id),
+        std::slice::from_ref(&first.message_id),
+    )
+    .await
+    .unwrap();
+    let body = open_message(&key, connection_id, &first, &parts).unwrap();
     assert_eq!(body.text.as_deref(), Some("Hello Habib"));
     assert!(body.edited);
-    // The text is sealed: the stored bytes don't hold it
-    assert!(!first.body.windows(5).any(|window| window == b"Hello"));
+    let stored: Vec<u8> = sqlx::query_scalar(
+        "SELECT sealed FROM inbox_seals WHERE message_id = 'A1' AND kind = 'body'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!stored.windows(5).any(|window| window == b"Hello"));
 
     run(Change::Removed {
         chat: ada(),
@@ -351,12 +424,11 @@ async fn keeps_edits_and_removes_what_arrives(pool: PgPool) {
 async fn a_chat_known_only_by_its_lid_is_found_in_the_address_book(pool: PgPool) {
     let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
-    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let (readers, _, _) = with_reader(&pool, user_id, account_id, reading(&[ADA])).await;
     let lid = || Chat::Lid("11223344".to_owned());
 
     apply(
         &pool,
-        &cipher,
         &readers,
         &Arrivals::default(),
         account_id,
@@ -378,7 +450,6 @@ async fn a_chat_known_only_by_its_lid_is_found_in_the_address_book(pool: PgPool)
         .unwrap();
     apply(
         &pool,
-        &cipher,
         &readers,
         &Arrivals::default(),
         account_id,
@@ -391,15 +462,13 @@ async fn a_chat_known_only_by_its_lid_is_found_in_the_address_book(pool: PgPool)
 
 #[sqlx::test]
 async fn the_sweep_drops_old_messages_and_chats_nobody_reads(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
-    let both = readers(account_id, vec![reading(&[ADA, BOB])]);
+    let (both, _, _) = with_reader(&pool, user_id, account_id, reading(&[ADA, BOB])).await;
 
     for (number, id) in [(ADA, "A1"), (ADA, "A2"), (ADA, "A3"), (BOB, "B1")] {
         let chat = Chat::Number(number.to_owned());
         apply(
             &pool,
-            &cipher,
             &both,
             &Arrivals::default(),
             account_id,
@@ -435,19 +504,16 @@ async fn the_sweep_drops_old_messages_and_chats_nobody_reads(pool: PgPool) {
 
 #[sqlx::test]
 async fn an_owner_keeping_history_keeps_every_chat_for_as_long_as_chosen(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
-    // No connection reads anything
-    let readers = Readers::default();
+    let (readers, _, _) = with_reader(&pool, user_id, account_id, reading(&[BOB])).await;
     readers.set_history(account_id, History::Days(30));
     assert!(readers.keeps(account_id, RecipientType::Contact, BOB));
-    assert!(readers.keeps(account_id, RecipientType::Group, GROUP));
+    assert!(!readers.keeps(account_id, RecipientType::Group, GROUP));
     assert!(!readers.keeps(Uuid::new_v4(), RecipientType::Contact, BOB));
 
     for id in ["B1", "B2", "B3"] {
         apply(
             &pool,
-            &cipher,
             &readers,
             &Arrivals::default(),
             account_id,
@@ -503,7 +569,7 @@ async fn readers_learn_who_keeps_history(pool: PgPool) {
     let readers = Readers::default();
     readers.reload(&pool).await.unwrap();
     assert_eq!(readers.history(account_id), History::Days(90));
-    assert!(readers.keeps(account_id, RecipientType::Contact, ADA));
+    assert!(!readers.keeps(account_id, RecipientType::Contact, ADA));
 
     message_history::delete(&pool, user_id).await.unwrap();
     readers.reload(&pool).await.unwrap();
@@ -512,21 +578,14 @@ async fn readers_learn_who_keeps_history(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn an_edit_gives_the_message_new_terms(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
+async fn an_edit_replaces_the_text_a_connection_opens(pool: PgPool) {
     let (user_id, account_id) = account(&pool).await;
-    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let (readers, key, connection_id) =
+        with_reader(&pool, user_id, account_id, reading(&[ADA])).await;
     let run = async |change| {
-        apply(
-            &pool,
-            &cipher,
-            &readers,
-            &Arrivals::default(),
-            account_id,
-            change,
-        )
-        .await
-        .unwrap();
+        apply(&pool, &readers, &Arrivals::default(), account_id, change)
+            .await
+            .unwrap();
     };
     let ada = || Chat::Number(ADA.to_owned());
     run(arrived(ada(), "A1", "Meet at noon")).await;
@@ -537,15 +596,22 @@ async fn an_edit_gives_the_message_new_terms(pool: PgPool) {
         mentions: Vec::new(),
     })
     .await;
-    let matching = async |query: &str| {
-        let query = terms::of_query(&cipher, account_id, query).unwrap();
-        inbox_messages::matching(&pool, scope(user_id, "contact", ADA), &query, None, 10)
-            .await
-            .unwrap()
-            .len()
-    };
-    assert_eq!(matching("five").await, 1);
-    assert_eq!(matching("noon").await, 0);
+    let message = inbox_messages::find(&pool, scope(user_id, connection_id, "contact", ADA), "A1")
+        .await
+        .unwrap()
+        .unwrap();
+    let parts = crate::db::inbox_seals::parts(
+        &pool,
+        connection_id,
+        std::slice::from_ref(&message.chat_type),
+        std::slice::from_ref(&message.chat_id),
+        std::slice::from_ref(&message.message_id),
+    )
+    .await
+    .unwrap();
+    let body = open_message(&key, connection_id, &message, &parts).unwrap();
+    assert_eq!(body.text.as_deref(), Some("Meet at five"));
+    assert!(body.edited);
 }
 
 #[sqlx::test]
@@ -559,6 +625,7 @@ async fn readers_come_from_the_connections_that_read(pool: PgPool) {
                 user_id,
                 name,
                 credential: Credential::Key {
+                    secret: &key.value,
                     hash: &key.hash,
                     hint: &key.hint,
                 },
@@ -587,10 +654,8 @@ async fn what_this_device_sends_is_handed_over_as_the_owners_message(pool: PgPoo
     let (changes, mut incoming) = mpsc::unbounded_channel();
     let inbox = super::Inbox {
         pool,
-        cipher: Cipher::new(&[0; 32]),
         readers: Readers::default(),
         changes,
-        imports: Arc::default(),
     };
     let account_id = Uuid::new_v4();
     inbox.sent(
@@ -637,7 +702,8 @@ async fn what_this_device_sends_is_handed_over_as_the_owners_message(pool: PgPoo
 async fn a_sender_without_a_number_gets_one_from_the_chat_or_the_address_book(pool: PgPool) {
     let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
-    let readers = readers(account_id, vec![reading(&[ADA, GROUP])]);
+    let (readers, key, connection_id) =
+        with_reader(&pool, user_id, account_id, reading(&[ADA, GROUP])).await;
     let unnumbered = |chat: Chat, id: &str| {
         let Change::Arrived {
             chat,
@@ -662,23 +728,27 @@ async fn a_sender_without_a_number_gets_one_from_the_chat_or_the_address_book(po
         }
     };
     let number_of = async |kind: &str, chat: &str, id: &str| {
-        let kept = inbox_messages::find(&pool, scope(user_id, kind, chat), id)
+        let kept = inbox_messages::find(&pool, scope(user_id, connection_id, kind, chat), id)
             .await
             .unwrap()
             .unwrap();
-        open_body(&cipher, &kept).unwrap().sender_number
-    };
-    let run = async |change| {
-        apply(
+        let parts = crate::db::inbox_seals::parts(
             &pool,
-            &cipher,
-            &readers,
-            &Arrivals::default(),
-            account_id,
-            change,
+            connection_id,
+            std::slice::from_ref(&kept.chat_type),
+            std::slice::from_ref(&kept.chat_id),
+            std::slice::from_ref(&kept.message_id),
         )
         .await
         .unwrap();
+        open_message(&key, connection_id, &kept, &parts)
+            .unwrap()
+            .sender_number
+    };
+    let run = async |change| {
+        apply(&pool, &readers, &Arrivals::default(), account_id, change)
+            .await
+            .unwrap();
     };
 
     run(unnumbered(Chat::Number(ADA.to_owned()), "A1")).await;
@@ -725,21 +795,14 @@ fn a_reaction_in_a_readable_chat_is_captured_with_who_reacted() {
 
 #[sqlx::test]
 async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
     let (user_id, account_id) = account(&pool).await;
-    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let (readers, key, connection_id) =
+        with_reader(&pool, user_id, account_id, reading(&[ADA])).await;
     let ada = || Chat::Number(ADA.to_owned());
     let run = async |change| {
-        apply(
-            &pool,
-            &cipher,
-            &readers,
-            &Arrivals::default(),
-            account_id,
-            change,
-        )
-        .await
-        .unwrap();
+        apply(&pool, &readers, &Arrivals::default(), account_id, change)
+            .await
+            .unwrap();
     };
     let react = |message_id: &str, reaction| Change::Reacted {
         chat: ada(),
@@ -753,11 +816,20 @@ async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
     run(react("A9", someone(&format!("{ADA}@s.whatsapp.net"), "👍"))).await;
     assert_eq!(kept(&pool, user_id, ADA).await.len(), 1);
 
-    let first = inbox_messages::find(&pool, scope(user_id, "contact", ADA), "A1")
+    let first = inbox_messages::find(&pool, scope(user_id, connection_id, "contact", ADA), "A1")
         .await
         .unwrap()
         .unwrap();
-    let body = open_body(&cipher, &first).unwrap();
+    let parts = crate::db::inbox_seals::parts(
+        &pool,
+        connection_id,
+        std::slice::from_ref(&first.chat_type),
+        std::slice::from_ref(&first.chat_id),
+        std::slice::from_ref(&first.message_id),
+    )
+    .await
+    .unwrap();
+    let body = open_message(&key, connection_id, &first, &parts).unwrap();
     assert_eq!(body.text.as_deref(), Some("Lunch at one?"));
     assert_eq!(body.reactions.len(), 1);
     // In a chat with one person, whoever reacted isn't the owner is that person
@@ -766,9 +838,8 @@ async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
 
 #[sqlx::test]
 async fn keeping_a_message_wakes_a_waiter_and_an_edit_does_not(pool: PgPool) {
-    let cipher = Cipher::new(&[0; 32]);
-    let (_user_id, account_id) = account(&pool).await;
-    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let (user_id, account_id) = account(&pool).await;
+    let (readers, _, _) = with_reader(&pool, user_id, account_id, reading(&[ADA])).await;
     let arrivals = Arrivals::default();
     let key = ChatKey {
         account_id,
@@ -778,7 +849,6 @@ async fn keeping_a_message_wakes_a_waiter_and_an_edit_does_not(pool: PgPool) {
     let mut waiting = arrivals.subscribe(key.clone());
     apply(
         &pool,
-        &cipher,
         &readers,
         &arrivals,
         account_id,
@@ -794,7 +864,6 @@ async fn keeping_a_message_wakes_a_waiter_and_an_edit_does_not(pool: PgPool) {
     let mut waiting = arrivals.subscribe(key);
     apply(
         &pool,
-        &cipher,
         &readers,
         &arrivals,
         account_id,

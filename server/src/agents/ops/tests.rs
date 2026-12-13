@@ -102,6 +102,7 @@ async fn connect(state: &AppState, owner: Uuid, grant: &Grant) -> Caller {
             user_id: owner,
             name: "Assistant",
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },
@@ -112,7 +113,12 @@ async fn connect(state: &AppState, owner: Uuid, grant: &Grant) -> Caller {
     .await
     .unwrap()
     .unwrap();
-    Caller::from_connection(&state.app_url, connection).unwrap()
+    let mut caller = Caller::from_connection(&state.app_url, connection).unwrap();
+    let inbox = crate::db::inbox_keys::unlock_access_key(&state.pool, caller.id(), &key.value)
+        .await
+        .unwrap();
+    caller.set_inbox_key(inbox);
+    caller
 }
 
 fn connected(state: &AppState, owner: Uuid) {
@@ -2616,7 +2622,7 @@ mod reading {
         db::{inbox_messages, message_history},
         whatsapp::{
             arrivals::{ChatKey, WAITS_PER_ACCOUNT, WAITS_PER_CONNECTION},
-            inbox::{Body, Kind, Reaction, open_body, seal_body, terms},
+            inbox::{Body, Kind, Reaction},
         },
     };
 
@@ -2639,25 +2645,16 @@ mod reading {
 
     async fn keep(
         state: &AppState,
-        owner: Uuid,
+        caller: &Caller,
         chat: &str,
         id: &str,
         minutes_ago: i64,
         text: &str,
     ) {
-        let account = whatsapp_accounts::find_or_create(&state.pool, owner)
-            .await
-            .unwrap();
-        let recipient_type = if chat.ends_with("@g.us") {
-            RecipientType::Group
-        } else {
-            RecipientType::Contact
-        };
-        let from_me = id.starts_with("ME");
         let body = Body {
             sender_jid: format!("{ADA}@s.whatsapp.net"),
-            sender_number: (!from_me).then(|| ADA.to_owned()),
-            sender_name: (!from_me).then(|| "ada.l".to_owned()),
+            sender_number: (!id.starts_with("ME")).then(|| ADA.to_owned()),
+            sender_name: (!id.starts_with("ME")).then(|| "ada.l".to_owned()),
             kind: Kind::Text,
             text: Some(text.to_owned()),
             file_name: None,
@@ -2667,9 +2664,27 @@ mod reading {
             media: None,
             reactions: Vec::new(),
         };
-        let sealed =
-            seal_body(&state.cipher, account.id, (recipient_type, chat), id, &body).unwrap();
-        inbox_messages::save(
+        store(state, caller, chat, id, minutes_ago, body).await;
+    }
+
+    pub(super) async fn store(
+        state: &AppState,
+        caller: &Caller,
+        chat: &str,
+        id: &str,
+        minutes_ago: i64,
+        body: Body,
+    ) {
+        let account = whatsapp_accounts::find_or_create(&state.pool, caller.user_id())
+            .await
+            .unwrap();
+        let recipient_type = if chat.ends_with("@g.us") {
+            RecipientType::Group
+        } else {
+            RecipientType::Contact
+        };
+        let from_me = id.starts_with("ME");
+        let inserted = inbox_messages::save(
             &state.pool,
             inbox_messages::NewMessage {
                 account_id: account.id,
@@ -2679,8 +2694,37 @@ mod reading {
                 from_me,
                 sent_at: Utc::now() - TimeDelta::minutes(minutes_ago),
                 expires_at: None,
-                body: &sealed,
-                terms: &terms::of_body(&state.cipher, account.id, &body),
+            },
+        )
+        .await
+        .unwrap();
+        let _ = inserted;
+        let key = caller.inbox_key().unwrap();
+        let sealed = crate::inbox_key::seal(
+            key.public_key(),
+            crate::inbox_key::SealRef {
+                account_id: account.id,
+                chat_type: recipient_type.as_str(),
+                chat_id: chat,
+                message_id: id,
+                connection_id: caller.id(),
+                kind: "body",
+                seq: 0,
+            },
+            &serde_json::to_vec(&body).unwrap(),
+        )
+        .unwrap();
+        crate::db::inbox_seals::insert_body(
+            &state.pool,
+            account.id,
+            recipient_type.as_str(),
+            chat,
+            id,
+            crate::db::inbox_seals::NewSeal {
+                connection_id: caller.id(),
+                kind: "body",
+                seq: 0,
+                sealed: &sealed,
             },
         )
         .await
@@ -2713,9 +2757,9 @@ mod reading {
         let owner = user(&state.pool).await;
         save_contact(&state, owner, ADA, "Ada Lovelace").await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 30, "Hello").await;
-        keep(&state, owner, ADA, "ME2", 20, "Hi Ada").await;
-        keep(&state, owner, ADA, "A3", 10, "Can we meet at 5?").await;
+        keep(&state, &caller, ADA, "A1", 30, "Hello").await;
+        keep(&state, &caller, ADA, "ME2", 20, "Hi Ada").await;
+        keep(&state, &caller, ADA, "A3", 10, "Can we meet at 5?").await;
 
         let page = read_messages(&state, &caller, read(ADA, None, Some(2)))
             .await
@@ -2752,10 +2796,10 @@ mod reading {
         let state = state(pool);
         let owner = user(&state.pool).await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 30, "The invoice is ready").await;
-        keep(&state, owner, GROUP, "G1", 20, "Invoice meeting moved").await;
+        keep(&state, &caller, ADA, "A1", 30, "The invoice is ready").await;
+        keep(&state, &caller, GROUP, "G1", 20, "Invoice meeting moved").await;
         // Kept for another connection that reads Bob's chat
-        keep(&state, owner, BOB, "B1", 10, "Private invoice talk").await;
+        keep(&state, &caller, BOB, "B1", 10, "Private invoice talk").await;
 
         assert_eq!(
             code(read_messages(&state, &caller, read(BOB, None, None)).await),
@@ -2823,9 +2867,6 @@ mod reading {
         message_history::save(&state.pool, owner, None)
             .await
             .unwrap();
-        keep(&state, owner, ADA, "A1", 100 * DAY, "Invoice for March").await;
-        keep(&state, owner, ADA, "A2", 20 * DAY, "Invoice for May").await;
-        keep(&state, owner, ADA, "A3", DAY, "Invoice for June").await;
         let reaching = async |reach: Reach| {
             let mut grant = reader();
             grant.chats.reach = reach;
@@ -2862,6 +2903,13 @@ mod reading {
         };
 
         let week = reaching(Reach::default()).await;
+        let quarter = reaching(Reach::Months(3)).await;
+        let all = reaching(Reach::All).await;
+        for caller in [&week, &quarter, &all] {
+            keep(&state, caller, ADA, "A1", 100 * DAY, "Invoice for March").await;
+            keep(&state, caller, ADA, "A2", 20 * DAY, "Invoice for May").await;
+            keep(&state, caller, ADA, "A3", DAY, "Invoice for June").await;
+        }
         let (opened, since) = ids(&week).await;
         assert_eq!(opened, ["A3"]);
         let since = since.unwrap();
@@ -2879,10 +2927,8 @@ mod reading {
         let old = read_messages(&state, &week, read(ADA, Some("A2"), None)).await;
         assert!(matches!(old, Err(OpError::NotFound(_))), "{old:?}");
 
-        let quarter = reaching(Reach::Months(3)).await;
         assert_eq!(ids(&quarter).await.0, ["A2", "A3"]);
 
-        let all = reaching(Reach::All).await;
         let (opened, since) = ids(&all).await;
         assert_eq!(opened, ["A1", "A2", "A3"]);
         assert_eq!(since, None);
@@ -2913,7 +2959,7 @@ mod reading {
         let caller = connect(&state, owner, &grant).await;
         keep(
             &state,
-            owner,
+            &caller,
             ADA,
             "OLD",
             300 * DAY,
@@ -2923,7 +2969,7 @@ mod reading {
         for minute in 0..400 {
             keep(
                 &state,
-                owner,
+                &caller,
                 ADA,
                 &format!("N{minute}"),
                 minute,
@@ -2970,7 +3016,7 @@ mod reading {
 
         state.agent_reading = false;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 30, "Hello").await;
+        keep(&state, &caller, ADA, "A1", 30, "Hello").await;
         assert_eq!(
             code(read_messages(&state, &caller, read(ADA, None, None)).await),
             "reading_unavailable"
@@ -2995,8 +3041,8 @@ mod reading {
             rule.send = SendLevel::Yes;
         }
         let caller = connect(&state, owner, &grant).await;
-        keep(&state, owner, ADA, "A1", 10, "Can we meet at 5?").await;
-        keep(&state, owner, BOB, "B1", 10, "Hello").await;
+        keep(&state, &caller, ADA, "A1", 10, "Can we meet at 5?").await;
+        keep(&state, &caller, BOB, "B1", 10, "Hello").await;
         let reply = |recipient: &str, id: &str| SendInput {
             reply_to: Some(id.to_owned()),
             ..send_to(recipient, "Yes, see you then")
@@ -3028,6 +3074,7 @@ mod reading {
 
         // A reply that waits for approval keeps what it quotes
         let asking = connect(&state, owner, &reader()).await;
+        keep(&state, &asking, ADA, "A1", 30, "Hello").await;
         let waiting = send_message(&state, &asking, reply(ADA, "A1"))
             .await
             .unwrap();
@@ -3086,8 +3133,8 @@ mod reading {
             rule.send = SendLevel::Yes;
         }
         let caller = connect(&state, owner, &grant).await;
-        keep(&state, owner, ADA, "A1", 10, "Can we meet at 5?").await;
-        keep(&state, owner, BOB, "B1", 10, "Hello").await;
+        keep(&state, &caller, ADA, "A1", 10, "Can we meet at 5?").await;
+        keep(&state, &caller, BOB, "B1", 10, "Hello").await;
 
         let sent = react_to_message(&state, &caller, react_input(ADA, "A1", " 👍 "))
             .await
@@ -3121,6 +3168,7 @@ mod reading {
 
         // "Ask me first" asks, showing the owner which message it's for
         let asking = connect(&state, owner, &reader()).await;
+        keep(&state, &asking, ADA, "A1", 10, "Can we meet at 5?").await;
         let waiting = react_to_message(&state, &asking, react_input(ADA, "A1", "❤️"))
             .await
             .unwrap();
@@ -3160,21 +3208,7 @@ mod reading {
         let owner = user(&state.pool).await;
         save_contact(&state, owner, ADA, "Ada Lovelace").await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 10, "Can we meet at 5?").await;
-        let account = whatsapp_accounts::find_or_create(&state.pool, owner)
-            .await
-            .unwrap();
-        let scope = inbox_messages::Scope {
-            user_id: owner,
-            chat: Some(("contact", ADA)),
-            since: None,
-        };
-        let kept = inbox_messages::find(&state.pool, scope, "A1")
-            .await
-            .unwrap()
-            .unwrap();
-        let mut body = open_body(&state.cipher, &kept).unwrap();
-        body.reactions = vec![
+        let reactions = [
             Reaction {
                 sender_jid: String::new(),
                 sender_number: None,
@@ -3188,12 +3222,27 @@ mod reading {
                 emoji: "😂".to_owned(),
             },
         ];
-        let chat = (RecipientType::Contact, ADA);
-        let sealed = seal_body(&state.cipher, account.id, chat, "A1", &body).unwrap();
-        let terms = terms::of_body(&state.cipher, account.id, &body);
-        inbox_messages::replace_body(&state.pool, &kept, &sealed, &terms)
-            .await
-            .unwrap();
+        store(
+            &state,
+            &caller,
+            ADA,
+            "A1",
+            10,
+            Body {
+                sender_jid: format!("{ADA}@s.whatsapp.net"),
+                sender_number: Some(ADA.to_owned()),
+                sender_name: Some("ada.l".to_owned()),
+                kind: Kind::Text,
+                text: Some("Can we meet at 5?".to_owned()),
+                file_name: None,
+                reply_to: None,
+                mentions: Vec::new(),
+                edited: false,
+                media: None,
+                reactions: reactions.into(),
+            },
+        )
+        .await;
 
         let page = read_messages(&state, &caller, read(ADA, None, None))
             .await
@@ -3255,24 +3304,7 @@ mod reading {
             media: None,
             reactions: Vec::new(),
         };
-        let chat = (RecipientType::Group, GROUP);
-        let sealed = seal_body(&state.cipher, account.id, chat, "G1", &body).unwrap();
-        inbox_messages::save(
-            &state.pool,
-            inbox_messages::NewMessage {
-                account_id: account.id,
-                chat_type: "group",
-                chat_id: GROUP,
-                message_id: "G1",
-                from_me: false,
-                sent_at: Utc::now(),
-                expires_at: None,
-                body: &sealed,
-                terms: &[],
-            },
-        )
-        .await
-        .unwrap();
+        store(&state, &caller, GROUP, "G1", 0, body).await;
 
         let page = read_messages(&state, &caller, read(GROUP, None, None))
             .await
@@ -3447,9 +3479,9 @@ mod reading {
         let owner = user(&state.pool).await;
         save_contact(&state, owner, ADA, "Ada Lovelace").await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 30, "Hello").await;
-        keep(&state, owner, ADA, "ME2", 20, "Hi Ada").await;
-        keep(&state, owner, ADA, "A3", 10, "Can we meet at 5?").await;
+        keep(&state, &caller, ADA, "A1", 30, "Hello").await;
+        keep(&state, &caller, ADA, "ME2", 20, "Hi Ada").await;
+        keep(&state, &caller, ADA, "A3", 10, "Can we meet at 5?").await;
 
         let started = Instant::now();
         let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 30, None))
@@ -3495,9 +3527,9 @@ mod reading {
         let owner = user(&state.pool).await;
         let caller = Arc::new(connect(&state, owner, &reader()).await);
 
-        keep(&state, owner, ADA, "ME1", 1, "On my way").await;
+        keep(&state, &caller, ADA, "ME1", 1, "On my way").await;
         let account_id = account_of(&state, owner).await;
-        keep(&state, owner, ADA, "A0", 40, "Are you coming?").await;
+        keep(&state, &caller, ADA, "A0", 40, "Are you coming?").await;
         let started = Instant::now();
         let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("ME1"), 0, None))
             .await
@@ -3509,7 +3541,7 @@ mod reading {
         assert_eq!(ids_of(&waited), ["A0"]);
         assert!(!waited.messages[0].from_me);
 
-        keep(&state, owner, ADA, "ME2", 1, "Leaving now").await;
+        keep(&state, &caller, ADA, "ME2", 1, "Leaving now").await;
         let state_for_wait = state.clone();
         let caller_for_wait = Arc::clone(&caller);
         let waiting = tokio::spawn(async move {
@@ -3525,7 +3557,7 @@ mod reading {
             !waiting.is_finished(),
             "returned before the late message was kept"
         );
-        keep(&state, owner, ADA, "A2", 50, "I sent this first").await;
+        keep(&state, &caller, ADA, "A2", 50, "I sent this first").await;
         notify(&state, account_id, ADA);
         let waited = tokio::time::timeout(Duration::from_secs(2), waiting)
             .await
@@ -3534,7 +3566,7 @@ mod reading {
             .unwrap();
         assert_eq!(ids_of(&waited), ["A2"]);
 
-        keep(&state, owner, ADA, "ME3", 1, "Here").await;
+        keep(&state, &caller, ADA, "ME3", 1, "Here").await;
         let state_for_wait = state.clone();
         let caller_for_wait = Arc::clone(&caller);
         let waiting = tokio::spawn(async move {
@@ -3550,7 +3582,7 @@ mod reading {
             !waiting.is_finished(),
             "a message already kept ended the wait"
         );
-        keep(&state, owner, ADA, "A3", 70, "This one too").await;
+        keep(&state, &caller, ADA, "A3", 70, "This one too").await;
         notify(&state, account_id, ADA);
         let waited = tokio::time::timeout(Duration::from_secs(2), waiting)
             .await
@@ -3565,8 +3597,8 @@ mod reading {
         let state = state(pool);
         let owner = user(&state.pool).await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 10, "Hello").await;
-        keep(&state, owner, ADA, "H1", 5, "Synced").await;
+        keep(&state, &caller, ADA, "A1", 10, "Hello").await;
+        keep(&state, &caller, ADA, "H1", 5, "Synced").await;
         sqlx::query!("UPDATE inbox_messages SET live = false WHERE message_id = 'H1'")
             .execute(&state.pool)
             .await
@@ -3599,18 +3631,25 @@ mod reading {
         let state = state(pool);
         let owner = user(&state.pool).await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 20, "Hello").await;
-        keep(&state, owner, ADA, "A2", 10, "See you").await;
-        let account = account_of(&state, owner).await;
-        let kept = inbox_messages::find_in_account(&state.pool, account, "contact", ADA, "A2")
+        keep(&state, &caller, ADA, "A1", 20, "Hello").await;
+        keep(&state, &caller, ADA, "A2", 10, "See you").await;
+        let scope = inbox_messages::Scope {
+            user_id: owner,
+            connection_id: caller.id(),
+            chat: Some(("contact", ADA)),
+            since: None,
+        };
+        let kept = inbox_messages::find(&state.pool, scope, "A2")
             .await
             .unwrap()
             .unwrap();
         let seq = kept.seq;
-        inbox_messages::replace_body(&state.pool, &kept, &kept.body, &[])
+        // Touching the row does not move it in arrival order. An edit is a new seal, not a new row.
+        sqlx::query!("UPDATE inbox_messages SET from_me = from_me WHERE message_id = 'A2'")
+            .execute(&state.pool)
             .await
             .unwrap();
-        let again = inbox_messages::find_in_account(&state.pool, account, "contact", ADA, "A2")
+        let again = inbox_messages::find(&state.pool, scope, "A2")
             .await
             .unwrap()
             .unwrap();
@@ -3626,7 +3665,7 @@ mod reading {
         let state = state(pool);
         let owner = user(&state.pool).await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        keep(&state, &caller, ADA, "A1", 10, "Hello").await;
 
         let started = Instant::now();
         let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 1, None))
@@ -3658,7 +3697,7 @@ mod reading {
         let state = state(pool);
         let owner = user(&state.pool).await;
         let caller = Arc::new(connect(&state, owner, &reader()).await);
-        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        keep(&state, &caller, ADA, "A1", 10, "Hello").await;
         let account_id = account_of(&state, owner).await;
         let state_for_wait = state.clone();
         let caller_for_wait = Arc::clone(&caller);
@@ -3671,7 +3710,7 @@ mod reading {
             .await
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
-        keep(&state, owner, ADA, "ME2", 0, "On my way").await;
+        keep(&state, &caller, ADA, "ME2", 0, "On my way").await;
         notify(&state, account_id, ADA);
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(
@@ -3679,7 +3718,7 @@ mod reading {
             "the owner's own message ended the wait"
         );
 
-        keep(&state, owner, ADA, "A3", 0, "See you then").await;
+        keep(&state, &caller, ADA, "A3", 0, "See you then").await;
         notify(&state, account_id, ADA);
         let waited = tokio::time::timeout(Duration::from_secs(2), waiting)
             .await
@@ -3695,19 +3734,20 @@ mod reading {
     async fn a_message_saved_without_a_notice_is_still_returned(pool: PgPool) {
         let state = state(pool);
         let owner = user(&state.pool).await;
-        let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        let caller = Arc::new(connect(&state, owner, &reader()).await);
+        keep(&state, &caller, ADA, "A1", 10, "Hello").await;
         let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
         let waiting = tokio::spawn(async move {
             wait_for_message(
                 &state_for_wait,
-                &caller,
+                &caller_for_wait,
                 wait_input(ADA, Some("A1"), 1, None),
             )
             .await
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        keep(&state, owner, ADA, "A2", 0, "Still here").await;
+        keep(&state, &caller, ADA, "A2", 0, "Still here").await;
         let waited = tokio::time::timeout(Duration::from_secs(3), waiting)
             .await
             .unwrap()
@@ -3721,7 +3761,7 @@ mod reading {
         let mut state = state(pool);
         let owner = user(&state.pool).await;
         let caller = connect(&state, owner, &reader()).await;
-        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        keep(&state, &caller, ADA, "A1", 10, "Hello").await;
         let account_id = account_of(&state, owner).await;
 
         assert_eq!(
@@ -3787,7 +3827,7 @@ mod reading {
             .await
             .unwrap();
 
-        let caller = Arc::new(connect(&state, owner, &reader()).await);
+        let caller = Arc::new(caller);
         let state_for_wait = state.clone();
         let caller_for_wait = Arc::clone(&caller);
         let waiting = tokio::spawn(async move {
@@ -3872,8 +3912,8 @@ mod reading {
     async fn caps_concurrent_waits_per_connection_and_per_account(pool: PgPool) {
         let state = state(pool);
         let owner = user(&state.pool).await;
-        keep(&state, owner, ADA, "A1", 10, "Hello").await;
         let caller = Arc::new(connect(&state, owner, &reader()).await);
+        keep(&state, &caller, ADA, "A1", 10, "Hello").await;
         let mut held = hold(
             &state,
             &caller,
@@ -3916,6 +3956,7 @@ mod reading {
         let mut others = Vec::new();
         for _ in 0..2 {
             let caller = Arc::new(connect(&state, owner, &reader()).await);
+            keep(&state, &caller, ADA, "A1", 10, "Hello").await;
             others.push(hold(
                 &state,
                 &caller,
@@ -3924,6 +3965,7 @@ mod reading {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
         let third = Arc::new(connect(&state, owner, &reader()).await);
+        keep(&state, &third, ADA, "A1", 10, "Hello").await;
         let state_for_wait = state.clone();
         let extra = tokio::spawn(async move {
             wait_for_message(
@@ -3965,9 +4007,9 @@ mod files {
     use super::*;
     use crate::{
         agents::ops::attachments::{AttachmentInput, GetAttachmentInput, get_attachment},
-        db::{inbox_messages, outgoing_files},
+        db::outgoing_files,
         whatsapp::{
-            inbox::{Body, Kind, seal_body, terms},
+            inbox::{Body, Kind},
             media::{FileKind, MediaRef, open_file},
         },
     };
@@ -4125,10 +4167,7 @@ mod files {
         assert_eq!(audio.unwrap().outcome, SendOutcome::Queued);
     }
 
-    async fn keep_picture(state: &AppState, owner: Uuid, id: &str, media: Option<MediaRef>) {
-        let account = whatsapp_accounts::find_or_create(&state.pool, owner)
-            .await
-            .unwrap();
+    async fn keep_picture(state: &AppState, caller: &Caller, id: &str, media: Option<MediaRef>) {
         let body = Body {
             sender_jid: format!("{ADA}@s.whatsapp.net"),
             sender_number: Some(ADA.to_owned()),
@@ -4146,24 +4185,7 @@ mod files {
             media: media.map(Box::new),
             reactions: Vec::new(),
         };
-        let chat = (RecipientType::Contact, ADA);
-        let sealed = seal_body(&state.cipher, account.id, chat, id, &body).unwrap();
-        inbox_messages::save(
-            &state.pool,
-            inbox_messages::NewMessage {
-                account_id: account.id,
-                chat_type: "contact",
-                chat_id: ADA,
-                message_id: id,
-                from_me: false,
-                sent_at: Utc::now(),
-                expires_at: None,
-                body: &sealed,
-                terms: &terms::of_body(&state.cipher, account.id, &body),
-            },
-        )
-        .await
-        .unwrap();
+        super::reading::store(state, caller, ADA, id, 0, body).await;
     }
 
     #[sqlx::test]
@@ -4178,24 +4200,25 @@ mod files {
             file_length: Some(1234),
             mime_type: Some("image/jpeg".to_owned()),
         };
-        keep_picture(&state, owner, "P1", Some(media)).await;
-        keep_picture(&state, owner, "T1", None).await;
         let mut grant = with_rule(Preset::AskBeforeSending.grant(), ADA, SendLevel::Ask, None);
         grant.chats.rules[0].read = true;
+        let reader_grant = grant.clone();
+        grant.attachments.open = true;
+        let opener = connect(&state, owner, &grant).await;
+        keep_picture(&state, &opener, "P1", Some(media)).await;
+        keep_picture(&state, &opener, "T1", None).await;
         let open = |id: &str| GetAttachmentInput {
             recipient_type: RecipientType::Contact,
             recipient: ADA.to_owned(),
             message_id: id.to_owned(),
         };
 
-        let reader = connect(&state, owner, &grant).await;
+        let reader = connect(&state, owner, &reader_grant).await;
         assert_eq!(
             refused_code(get_attachment(&state, &reader, open("P1")).await),
             "attachments_off"
         );
 
-        grant.attachments.open = true;
-        let opener = connect(&state, owner, &grant).await;
         let offline = get_attachment(&state, &opener, open("P1")).await;
         assert!(
             matches!(offline, Err(OpError::WhatsAppNotReady(_))),

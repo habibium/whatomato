@@ -177,7 +177,7 @@ pub trait Sender: Clone + Send + Sync + 'static {
         user_id: Uuid,
         to: Recipient,
         body: String,
-        reply_to: Option<String>,
+        quote: Option<crate::whatsapp::supervisor::Quote>,
         mentions: Vec<String>,
         file: Option<OutgoingFile>,
     ) -> impl Future<Output = Result<(), SendFailure>> + Send;
@@ -188,6 +188,8 @@ pub trait Sender: Clone + Send + Sync + 'static {
         user_id: Uuid,
         to: Recipient,
         message_id: String,
+        from_me: bool,
+        sender_jid: String,
         emoji: String,
     ) -> impl Future<Output = Result<(), SendFailure>> + Send;
 }
@@ -202,11 +204,11 @@ impl Sender for WhatsApp {
         user_id: Uuid,
         to: Recipient,
         body: String,
-        reply_to: Option<String>,
+        quote: Option<crate::whatsapp::supervisor::Quote>,
         mentions: Vec<String>,
         file: Option<OutgoingFile>,
     ) -> Result<(), SendFailure> {
-        self.send_text(user_id, to, body, reply_to, mentions, file)
+        self.send_text(user_id, to, body, quote, mentions, file)
             .await
     }
 
@@ -215,9 +217,12 @@ impl Sender for WhatsApp {
         user_id: Uuid,
         to: Recipient,
         message_id: String,
+        from_me: bool,
+        sender_jid: String,
         emoji: String,
     ) -> Result<(), SendFailure> {
-        self.send_reaction(user_id, to, message_id, emoji).await
+        self.send_reaction(user_id, to, message_id, from_me, sender_jid, emoji)
+            .await
     }
 }
 
@@ -403,6 +408,7 @@ async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Cl
         react_to,
         file_id,
         attempts,
+        held_quote,
     } = delivery;
     let file = match file_id {
         Some(file_id) => match held_file(&pool, &cipher, file_id, user_id).await {
@@ -431,13 +437,32 @@ async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Cl
         (RecipientType::Contact, None) => Recipient::Number(recipient),
         (RecipientType::Group, _) => Recipient::Group(recipient),
     };
-    let outcome = match react_to {
-        Some(message_id) => sender.react(user_id, to, message_id, body).await,
-        None => {
-            sender
-                .send(user_id, to, body, reply_to, mentions, file)
-                .await
+    let held = held_quote.as_deref().and_then(|sealed| {
+        crate::whatsapp::inbox::open_held_quote(&cipher, id, sealed)
+            .inspect_err(|error| {
+                tracing::warn!(delivery = %id, "a queued quote didn't open: {error:#}");
+            })
+            .ok()
+    });
+    let outcome = if let Some(message_id) = react_to {
+        match held {
+            Some(held) => {
+                sender
+                    .react(user_id, to, message_id, held.from_me, held.sender_jid, body)
+                    .await
+            }
+            None => Err(SendFailure::TargetGone),
         }
+    } else {
+        let quote =
+            reply_to
+                .zip(held)
+                .map(|(message_id, held)| crate::whatsapp::supervisor::Quote {
+                    message_id,
+                    sender_jid: held.sender_jid,
+                    text: held.text,
+                });
+        sender.send(user_id, to, body, quote, mentions, file).await
     };
     if let Err(failure) = &outcome {
         tracing::warn!(delivery = %id, %user_id, ?failure, attempts, "a send failed");
@@ -557,7 +582,7 @@ mod tests {
             user_id: Uuid,
             to: Recipient,
             _body: String,
-            _reply_to: Option<String>,
+            _quote: Option<crate::whatsapp::supervisor::Quote>,
             _mentions: Vec<String>,
             file: Option<OutgoingFile>,
         ) -> Result<(), SendFailure> {
@@ -586,6 +611,8 @@ mod tests {
             _user_id: Uuid,
             _to: Recipient,
             message_id: String,
+            _from_me: bool,
+            _sender_jid: String,
             emoji: String,
         ) -> Result<(), SendFailure> {
             tokio::task::yield_now().await;
@@ -1071,9 +1098,20 @@ mod tests {
     async fn a_reaction_goes_out_as_one_and_not_as_text(pool: PgPool) {
         let owner = user(&pool).await;
         let id = queued(&pool, owner).await;
+        let held = crate::whatsapp::inbox::seal_held_quote(
+            &cipher(),
+            id,
+            &crate::whatsapp::inbox::HeldQuote {
+                sender_jid: "15550001@s.whatsapp.net".to_owned(),
+                from_me: false,
+                text: None,
+            },
+        )
+        .unwrap();
         sqlx::query!(
-            "UPDATE deliveries SET react_to = 'A1', body = '👍' WHERE id = $1",
-            id
+            "UPDATE deliveries SET react_to = 'A1', body = '👍', held_quote = $2 WHERE id = $1",
+            id,
+            &held,
         )
         .execute(&pool)
         .await

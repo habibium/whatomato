@@ -8,6 +8,9 @@ pub struct NewTokens<'a> {
     pub refresh_hash: &'a [u8],
     pub access_expires_at: DateTime<Utc>,
     pub refresh_expires_at: DateTime<Utc>,
+    /// The inbox private key wrapped by the access token, and by the refresh token
+    pub access_wrap: &'a [u8],
+    pub refresh_wrap: &'a [u8],
 }
 
 /// A refresh token's row, as read under its lock
@@ -19,18 +22,23 @@ pub struct Refresh {
     /// When this token was exchanged for a newer one
     pub replaced_at: Option<DateTime<Utc>>,
     pub expired: bool,
+    /// The inbox private key wrapped by this refresh token. Empty until one is issued.
+    pub wrap: Option<Vec<u8>>,
 }
 
 pub async fn insert(db: impl PgExecutor<'_>, new: NewTokens<'_>) -> sqlx::Result<()> {
     sqlx::query!(
         "INSERT INTO agent_tokens
-             (connection_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at)
-         VALUES ($1, $2, $3, $4, $5)",
+             (connection_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at,
+              access_wrap, refresh_wrap)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
         new.connection_id,
         new.access_hash,
         new.refresh_hash,
         new.access_expires_at,
         new.refresh_expires_at,
+        new.access_wrap,
+        new.refresh_wrap,
     )
     .execute(db)
     .await?;
@@ -45,7 +53,7 @@ pub async fn find_refresh_locked(
     sqlx::query_as!(
         Refresh,
         r#"SELECT t.id, t.connection_id, c.client_id, t.replaced_at,
-               t.refresh_expires_at <= now() AS "expired!"
+               t.refresh_expires_at <= now() AS "expired!", t.refresh_wrap AS wrap
            FROM agent_tokens t JOIN agent_connections c ON c.id = t.connection_id
            WHERE t.refresh_hash = $1 FOR UPDATE OF t"#,
         refresh_hash
@@ -81,14 +89,31 @@ pub async fn connection_of(db: impl PgExecutor<'_>, hash: &[u8]) -> sqlx::Result
 }
 
 /// Signs the connection out: every token it holds stops working. How many rows went.
-pub async fn delete_all(db: impl PgExecutor<'_>, connection_id: Uuid) -> sqlx::Result<u64> {
+pub async fn delete_all(db: &mut PgConnection, connection_id: Uuid) -> sqlx::Result<u64> {
+    // The wraps were the only copies of the inbox private key
+    super::inbox_keys::forget(&mut *db, connection_id).await?;
     let deleted = sqlx::query!(
         "DELETE FROM agent_tokens WHERE connection_id = $1",
         connection_id
     )
-    .execute(db)
+    .execute(&mut *db)
     .await?;
     Ok(deleted.rows_affected())
+}
+
+/// The inbox key wrapped by this access token, when the token is still valid
+pub async fn access_wrap(
+    db: impl PgExecutor<'_>,
+    access_hash: &[u8],
+) -> sqlx::Result<Option<Vec<u8>>> {
+    sqlx::query_scalar!(
+        "SELECT access_wrap FROM agent_tokens
+         WHERE access_hash = $1 AND access_expires_at > now()",
+        access_hash,
+    )
+    .fetch_optional(db)
+    .await
+    .map(std::option::Option::flatten)
 }
 
 pub async fn delete_expired(db: impl PgExecutor<'_>) -> sqlx::Result<u64> {

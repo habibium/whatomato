@@ -529,6 +529,7 @@ async fn approving_needs_the_password_and_one_sound_choice(pool: PgPool) {
             user_id: ada,
             name: "With a key",
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },
@@ -594,6 +595,7 @@ async fn an_account_at_its_limit_cant_sign_another_app_in(pool: PgPool) {
                 user_id: ada,
                 name: &format!("Agent {n}"),
                 credential: Credential::Key {
+                    secret: &key.value,
                     hash: &key.hash,
                     hint: &key.hint,
                 },

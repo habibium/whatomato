@@ -242,7 +242,8 @@ async fn poll_locked(state: &AppState, hash: &[u8; 32], client_id: &str) -> Resu
         grant: row.grant.clone(),
     };
     let (connection_id, created) = token::connect(&mut transaction, &agreed).await?;
-    let tokens = token::issue(&mut transaction, connection_id).await?;
+    let inbox = token::new_inbox_key();
+    let tokens = token::issue(&mut transaction, connection_id, &inbox, true).await?;
     oauth_device_codes::mark_used(&mut *transaction, row.id, connection_id).await?;
     transaction.commit().await?;
     Ok(Poll::Tokens(tokens, created, user_id))

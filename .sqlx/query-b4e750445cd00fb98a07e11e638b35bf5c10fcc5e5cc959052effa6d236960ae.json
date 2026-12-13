@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO agent_tokens\n             (connection_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at,\n              access_wrap, refresh_wrap)\n         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Timestamptz",
+        "Timestamptz",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b4e750445cd00fb98a07e11e638b35bf5c10fcc5e5cc959052effa6d236960ae"
+}

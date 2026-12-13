@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT public_key, wrap FROM connection_inbox_keys WHERE connection_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "connection_inbox_keys",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "connection_inbox_keys",
+            "name": "wrap"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "2618937c8ae242734f3b525a7cc0cf1bb45008041dc090bea53ca88cee0eb632"
+}

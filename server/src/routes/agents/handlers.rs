@@ -170,6 +170,7 @@ pub async fn create_agent(
             user_id,
             name: input.name.trim(),
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },
@@ -375,9 +376,22 @@ pub async fn rotate_agent_key(
     }
     reauth::confirm(&state, &jar, user_id, input).await?;
     let key = AccessKey::generate()?;
-    let connection = agent_connections::rotate_key(&state.pool, id, user_id, &key.hash, &key.hint)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let mut transaction = state.pool.begin().await?;
+    let connection =
+        agent_connections::rotate_key(&mut *transaction, id, user_id, &key.hash, &key.hint)
+            .await?
+            .ok_or(AppError::NotFound)?;
+    let inbox = crate::inbox_key::InboxKey::generate();
+    let wrap = inbox.wrap(connection.id, &key.value)?;
+    crate::db::inbox_keys::forget(&mut transaction, connection.id).await?;
+    crate::db::inbox_keys::insert(
+        &mut *transaction,
+        connection.id,
+        inbox.public_key(),
+        Some(&wrap),
+    )
+    .await?;
+    transaction.commit().await?;
     alerts::send(
         &state,
         user_id,

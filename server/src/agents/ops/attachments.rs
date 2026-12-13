@@ -11,7 +11,7 @@ use whatsapp_rust::prelude::Jid;
 
 use super::{
     Caller, OpError, Trace,
-    inbox::{opened, readable_since, reading_on},
+    inbox::{readable_since, reading_on},
 };
 use crate::{
     agents::{
@@ -134,6 +134,7 @@ async fn run_get_attachment(
 
     let scope = inbox_messages::Scope {
         user_id: caller.user_id(),
+        connection_id: caller.id(),
         chat: Some((recipient_type.as_str(), &recipient)),
         since: readable_since(state, caller).await?,
     };
@@ -143,7 +144,8 @@ async fn run_get_attachment(
             "That message isn't kept in this chat, or is older than this connection may read. \
              Use an id that read_messages gave for the same chat.",
         ))?;
-    let body = opened(state, &message)
+    let parts = super::inbox::parts_of(state, caller, std::slice::from_ref(&message)).await?;
+    let body = super::inbox::opened(caller, &message, &parts)
         .ok_or_else(|| OpError::Internal(anyhow::anyhow!("a kept WhatsApp message didn't open")))?;
     let Some(media) = body.media.clone() else {
         return Err(OpError::invalid(if body.kind == Kind::Text {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,\n                m.kept_seq AS seq\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         WHERE a.user_id = $1 AND m.message_id = $2\n           AND ($3::text IS NULL OR (m.chat_type = $3 AND m.chat_id = $4))\n           AND ($5::timestamptz IS NULL OR m.sent_at >= $5)\n           AND (m.expires_at IS NULL OR m.expires_at > now())\n         LIMIT 1",
+  "query": "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at,\n                m.kept_seq AS seq\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         JOIN inbox_seals s ON s.account_id = m.account_id AND s.chat_type = m.chat_type\n             AND s.chat_id = m.chat_id AND s.message_id = m.message_id\n             AND s.connection_id = $3 AND s.kind = 'body'\n         WHERE a.user_id = $1 AND m.message_id = $2\n           AND ($4::text IS NULL OR (m.chat_type = $4 AND m.chat_id = $5))\n           AND ($6::timestamptz IS NULL OR m.sent_at >= $6)\n           AND (m.expires_at IS NULL OR m.expires_at > now())\n         LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -71,17 +71,6 @@
       },
       {
         "ordinal": 6,
-        "name": "body",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "inbox_messages",
-            "name": "body"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
         "name": "seq",
         "type_info": "Int8",
         "origin": {
@@ -96,6 +85,7 @@
       "Left": [
         "Uuid",
         "Text",
+        "Uuid",
         "Text",
         "Text",
         "Timestamptz"
@@ -108,9 +98,8 @@
       false,
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "0c5310830b41e196da14492473cbc7db39b4592186919f6b817413e2d100fb6d"
+  "hash": "3b2c87c5b0837b1c3fa02f336d32bb31588b0a4ebc68d993b464afdb59e5f5dc"
 }

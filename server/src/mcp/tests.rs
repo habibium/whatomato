@@ -73,6 +73,7 @@ async fn connection(app: &TestApp, owner: Uuid, grant: &Grant) -> (String, Uuid)
             user_id: owner,
             name: "Assistant",
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },

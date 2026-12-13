@@ -40,6 +40,8 @@ pub struct NewConnection<'a> {
 #[derive(Clone, Copy)]
 pub enum Credential<'a> {
     Key {
+        /// The key itself, used once to wrap the inbox private key. Not stored.
+        secret: &'a str,
         hash: &'a [u8],
         hint: &'a str,
     },
@@ -146,14 +148,16 @@ pub async fn create_in(
     if exists.is_none() {
         return Ok(None);
     }
-    let (key_hash, key_hint, client_id, client_name) = match new.credential {
-        Credential::Key { hash, hint } => (Some(hash), Some(hint), None, None),
+    let (key_hash, key_hint, client_id, client_name, inbox_secret) = match new.credential {
+        Credential::Key { secret, hash, hint } => {
+            (Some(hash), Some(hint), None, None, Some(secret))
+        }
         Credential::SignIn {
             client_id,
             client_name,
-        } => (None, None, Some(client_id), Some(client_name)),
+        } => (None, None, Some(client_id), Some(client_name), None),
     };
-    sqlx::query_as!(
+    let connection = sqlx::query_as!(
         Connection,
         r#"INSERT INTO agent_connections
                (user_id, name, key_hash, key_hint, client_id, client_name, "grant", expires_at)
@@ -172,7 +176,21 @@ pub async fn create_in(
         MAX_PER_USER,
     )
     .fetch_optional(&mut *transaction)
-    .await
+    .await?;
+    if let (Some(connection), Some(secret)) = (&connection, inbox_secret) {
+        let key = crate::inbox_key::InboxKey::generate();
+        let wrap = key
+            .wrap(connection.id, secret)
+            .map_err(|error| sqlx::Error::Decode(error.into()))?;
+        crate::db::inbox_keys::insert(
+            &mut *transaction,
+            connection.id,
+            key.public_key(),
+            Some(&wrap),
+        )
+        .await?;
+    }
+    Ok(connection)
 }
 
 pub async fn list(db: impl PgExecutor<'_>, user_id: Uuid) -> sqlx::Result<Vec<Connection>> {
@@ -594,23 +612,4 @@ pub async fn counts(
         waiting_approvals: small(row.waiting),
         schedules: small(row.schedules),
     })
-}
-
-/// Every usable connection's grant, with the WhatsApp account of its owner. A paused connection
-/// counts: it reads again once resumed.
-pub async fn grants_by_account(
-    db: impl PgExecutor<'_>,
-) -> sqlx::Result<Vec<(Uuid, serde_json::Value)>> {
-    let rows = sqlx::query!(
-        r#"SELECT a.id AS account_id, c."grant"
-           FROM agent_connections c
-           JOIN whatsapp_accounts a ON a.user_id = c.user_id
-           WHERE c.expires_at IS NULL OR c.expires_at > now()"#
-    )
-    .fetch_all(db)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.account_id, row.grant))
-        .collect())
 }

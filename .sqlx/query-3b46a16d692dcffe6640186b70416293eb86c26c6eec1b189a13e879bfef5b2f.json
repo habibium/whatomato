@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,\n                m.kept_seq AS seq\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         WHERE a.user_id = $1\n           AND ($2::text IS NULL OR (m.chat_type = $2 AND m.chat_id = $3))\n           AND ($4::timestamptz IS NULL OR m.sent_at >= $4)\n           AND (m.expires_at IS NULL OR m.expires_at > now())\n         ORDER BY m.kept_seq DESC\n         LIMIT 1",
+  "query": "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at,\n                m.kept_seq AS seq\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         JOIN inbox_seals s ON s.account_id = m.account_id AND s.chat_type = m.chat_type\n             AND s.chat_id = m.chat_id AND s.message_id = m.message_id\n             AND s.connection_id = $2 AND s.kind = 'body'\n         WHERE a.user_id = $1\n           AND ($3::text IS NULL OR (m.chat_type = $3 AND m.chat_id = $4))\n           AND ($5::timestamptz IS NULL OR m.sent_at >= $5)\n           AND ($6::bigint IS NULL OR m.kept_seq > $6)\n           AND m.live\n           AND ($7::boolean OR NOT m.from_me)\n           AND (m.expires_at IS NULL OR m.expires_at > now())\n         ORDER BY m.kept_seq ASC\n         LIMIT $8",
   "describe": {
     "columns": [
       {
@@ -71,17 +71,6 @@
       },
       {
         "ordinal": 6,
-        "name": "body",
-        "type_info": "Bytea",
-        "origin": {
-          "Table": {
-            "table": "inbox_messages",
-            "name": "body"
-          }
-        }
-      },
-      {
-        "ordinal": 7,
         "name": "seq",
         "type_info": "Int8",
         "origin": {
@@ -95,9 +84,13 @@
     "parameters": {
       "Left": [
         "Uuid",
+        "Uuid",
         "Text",
         "Text",
-        "Timestamptz"
+        "Timestamptz",
+        "Int8",
+        "Bool",
+        "Int8"
       ]
     },
     "nullable": [
@@ -107,9 +100,8 @@
       false,
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "fc0f33dbf208433dd89524d0681925889ab53f3a17756483897a6a15c038bb2b"
+  "hash": "3b46a16d692dcffe6640186b70416293eb86c26c6eec1b189a13e879bfef5b2f"
 }

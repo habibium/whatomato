@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT access_wrap FROM agent_tokens\n         WHERE access_hash = $1 AND access_expires_at > now()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "access_wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "agent_tokens",
+            "name": "access_wrap"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "9a2eb5f8052a3d06c004bd47aba9eb7d0f0b45ee202667d847fd6e2256dacc4c"
+}

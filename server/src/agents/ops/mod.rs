@@ -129,6 +129,8 @@ pub struct Caller {
     grant: Grant,
     /// Where the owner manages this connection
     settings_url: String,
+    /// Present when this request carried a credential that unwraps the inbox key
+    inbox_key: Option<crate::inbox_key::InboxKey>,
 }
 
 impl Caller {
@@ -167,7 +169,17 @@ impl Caller {
             connection,
             grant,
             settings_url,
+            inbox_key: None,
         })
+    }
+
+    pub(crate) fn set_inbox_key(&mut self, key: crate::inbox_key::InboxKey) {
+        self.inbox_key = Some(key);
+    }
+
+    #[must_use]
+    pub(crate) const fn inbox_key(&self) -> Option<&crate::inbox_key::InboxKey> {
+        self.inbox_key.as_ref()
     }
 
     #[must_use]
@@ -180,11 +192,11 @@ impl Caller {
         &self.grant
     }
 
-    const fn user_id(&self) -> Uuid {
+    pub(crate) const fn user_id(&self) -> Uuid {
         self.connection.user_id
     }
 
-    const fn id(&self) -> Uuid {
+    pub(crate) const fn id(&self) -> Uuid {
         self.connection.id
     }
 

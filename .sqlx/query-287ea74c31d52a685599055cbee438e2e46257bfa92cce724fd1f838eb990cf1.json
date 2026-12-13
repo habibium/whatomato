@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.connection_id, c.client_id, t.replaced_at,\n               t.refresh_expires_at <= now() AS \"expired!\"\n           FROM agent_tokens t JOIN agent_connections c ON c.id = t.connection_id\n           WHERE t.refresh_hash = $1 FOR UPDATE OF t",
+  "query": "SELECT t.id, t.connection_id, c.client_id, t.replaced_at,\n               t.refresh_expires_at <= now() AS \"expired!\", t.refresh_wrap AS wrap\n           FROM agent_tokens t JOIN agent_connections c ON c.id = t.connection_id\n           WHERE t.refresh_hash = $1 FOR UPDATE OF t",
   "describe": {
     "columns": [
       {
@@ -52,6 +52,17 @@
         "name": "expired!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "agent_tokens",
+            "name": "refresh_wrap"
+          }
+        }
       }
     ],
     "parameters": {
@@ -64,8 +75,9 @@
       false,
       true,
       true,
-      null
+      null,
+      true
     ]
   },
-  "hash": "de40f6c6db40235e2e4d2c75c783ff6e9695341ebadd00ec440ec173c642a251"
+  "hash": "287ea74c31d52a685599055cbee438e2e46257bfa92cce724fd1f838eb990cf1"
 }

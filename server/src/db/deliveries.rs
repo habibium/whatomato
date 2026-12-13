@@ -62,6 +62,8 @@ pub struct Claimed {
     pub file_id: Option<Uuid>,
     /// Counting this one
     pub attempts: i32,
+    /// Sender and quoted text, sealed with the server key, when this replies or reacts
+    pub held_quote: Option<Vec<u8>>,
 }
 
 pub async fn create(db: impl PgExecutor<'_>, delivery: NewDelivery<'_>) -> sqlx::Result<Uuid> {
@@ -231,11 +233,22 @@ pub async fn claim(db: impl PgExecutor<'_>, busy: &[Uuid]) -> sqlx::Result<Vec<C
            )
            RETURNING id, user_id, connection_id,
                recipient_type AS "recipient_type: RecipientType", recipient, body, reply_to,
-               mentions, react_to, file_id, attempts"#,
+               mentions, react_to, file_id, attempts, held_quote"#,
         busy,
     )
     .fetch_all(db)
     .await
+}
+
+pub async fn set_held_quote(db: impl PgExecutor<'_>, id: Uuid, sealed: &[u8]) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE deliveries SET held_quote = $2 WHERE id = $1",
+        id,
+        sealed,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub async fn mark_sent(db: impl PgExecutor<'_>, id: Uuid) -> sqlx::Result<()> {

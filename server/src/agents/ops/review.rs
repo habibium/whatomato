@@ -64,6 +64,11 @@ pub struct ReactRequest {
     pub recipient_name: Option<String>,
     /// The message it reacts to
     pub message_id: String,
+    /// Who wrote that message, so the reaction can be sent after approval
+    #[serde(default)]
+    pub sender_jid: String,
+    #[serde(default)]
+    pub from_me: bool,
     /// Empty to take the owner's reaction back
     pub emoji: String,
     /// The message as it was when the agent asked
@@ -97,6 +102,13 @@ pub struct SendRequest {
     /// The id of the message it quotes
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// Who wrote the quoted message, copied so the queue can send the quote later
+    #[serde(default)]
+    pub quote_sender: Option<String>,
+    #[serde(default)]
+    pub quote_from_me: bool,
+    #[serde(default)]
+    pub quote_text: Option<String>,
     /// The numbers it tags, each written as `@number` in `body`
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<String>,
@@ -411,6 +423,7 @@ pub async fn approve(
     let mut transaction = state.pool.begin().await?;
     let became = carry_out(
         &mut transaction,
+        &state.cipher,
         user_id,
         approval.connection_id,
         &request,
@@ -562,9 +575,97 @@ const SCHEDULE_UNKNOWN: &str = "This request was made by an older version of Wha
                                 asked. Reject it, and have the agent ask again if it's still \
                                 wanted.";
 
+async fn carry_send(
+    transaction: &mut PgConnection,
+    cipher: &Cipher,
+    user_id: Uuid,
+    connection_id: Uuid,
+    send: &SendRequest,
+    filled: Option<&str>,
+) -> Result<Became, ReviewError> {
+    let delivery_id = deliveries::create(
+        &mut *transaction,
+        NewDelivery {
+            user_id,
+            scheduled_message_id: None,
+            connection_id: Some(connection_id),
+            recipient_type: send.recipient_type,
+            recipient: &send.recipient,
+            recipient_name: send.recipient_name.as_deref(),
+            body: filled.unwrap_or(&send.body),
+            reply_to: send.reply_to.as_deref(),
+            mentions: &send.mentions,
+            react_to: None,
+        },
+    )
+    .await?;
+    if let Some(sender_jid) = &send.quote_sender {
+        let sealed = crate::whatsapp::inbox::seal_held_quote(
+            cipher,
+            delivery_id,
+            &crate::whatsapp::inbox::HeldQuote {
+                sender_jid: sender_jid.clone(),
+                from_me: send.quote_from_me,
+                text: send.quote_text.clone(),
+            },
+        )?;
+        deliveries::set_held_quote(&mut *transaction, delivery_id, &sealed).await?;
+    }
+    if let Some(file) = &send.file {
+        deliveries::attach_file(&mut *transaction, delivery_id, file.id).await?;
+    }
+    Ok(Became {
+        delivery_id: Some(delivery_id),
+        scheduled_message_id: None,
+    })
+}
+
+async fn carry_react(
+    transaction: &mut PgConnection,
+    cipher: &Cipher,
+    user_id: Uuid,
+    connection_id: Uuid,
+    react: &ReactRequest,
+    filled: Option<&str>,
+) -> Result<Became, ReviewError> {
+    let delivery_id = deliveries::create(
+        &mut *transaction,
+        NewDelivery {
+            user_id,
+            scheduled_message_id: None,
+            connection_id: Some(connection_id),
+            recipient_type: react.recipient_type,
+            recipient: &react.recipient,
+            recipient_name: react.recipient_name.as_deref(),
+            body: filled.unwrap_or(&react.emoji),
+            reply_to: None,
+            mentions: &[],
+            react_to: Some(&react.message_id),
+        },
+    )
+    .await?;
+    if !react.sender_jid.is_empty() {
+        let sealed = crate::whatsapp::inbox::seal_held_quote(
+            cipher,
+            delivery_id,
+            &crate::whatsapp::inbox::HeldQuote {
+                sender_jid: react.sender_jid.clone(),
+                from_me: react.from_me,
+                text: None,
+            },
+        )?;
+        deliveries::set_held_quote(&mut *transaction, delivery_id, &sealed).await?;
+    }
+    Ok(Became {
+        delivery_id: Some(delivery_id),
+        scheduled_message_id: None,
+    })
+}
+
 /// Creates the delivery or creates or changes the schedule, in the approval's transaction
 async fn carry_out(
     transaction: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
     user_id: Uuid,
     connection_id: Uuid,
     request: &Request,
@@ -572,51 +673,10 @@ async fn carry_out(
 ) -> Result<Became, ReviewError> {
     Ok(match request {
         Request::Send(send) => {
-            let delivery_id = deliveries::create(
-                &mut *transaction,
-                NewDelivery {
-                    user_id,
-                    scheduled_message_id: None,
-                    connection_id: Some(connection_id),
-                    recipient_type: send.recipient_type,
-                    recipient: &send.recipient,
-                    recipient_name: send.recipient_name.as_deref(),
-                    body: filled.unwrap_or(&send.body),
-                    reply_to: send.reply_to.as_deref(),
-                    mentions: &send.mentions,
-                    react_to: None,
-                },
-            )
-            .await?;
-            if let Some(file) = &send.file {
-                deliveries::attach_file(&mut *transaction, delivery_id, file.id).await?;
-            }
-            Became {
-                delivery_id: Some(delivery_id),
-                scheduled_message_id: None,
-            }
+            carry_send(transaction, cipher, user_id, connection_id, send, filled).await?
         }
         Request::React(react) => {
-            let delivery_id = deliveries::create(
-                &mut *transaction,
-                NewDelivery {
-                    user_id,
-                    scheduled_message_id: None,
-                    connection_id: Some(connection_id),
-                    recipient_type: react.recipient_type,
-                    recipient: &react.recipient,
-                    recipient_name: react.recipient_name.as_deref(),
-                    body: filled.unwrap_or(&react.emoji),
-                    reply_to: None,
-                    mentions: &[],
-                    react_to: Some(&react.message_id),
-                },
-            )
-            .await?;
-            Became {
-                delivery_id: Some(delivery_id),
-                scheduled_message_id: None,
-            }
+            carry_react(transaction, cipher, user_id, connection_id, react, filled).await?
         }
         Request::ScheduleCreate(schedule) => {
             let message = scheduled_messages::create(

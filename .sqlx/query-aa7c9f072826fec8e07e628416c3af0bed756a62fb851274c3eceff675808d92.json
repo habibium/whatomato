@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM inbox_messages m\n         WHERE NOT EXISTS (\n             SELECT 1 FROM inbox_seals s\n             WHERE s.account_id = m.account_id AND s.chat_type = m.chat_type\n               AND s.chat_id = m.chat_id AND s.message_id = m.message_id AND s.kind = 'body'\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "aa7c9f072826fec8e07e628416c3af0bed756a62fb851274c3eceff675808d92"
+}

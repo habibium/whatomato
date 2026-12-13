@@ -33,6 +33,7 @@ async fn try_connect(pool: &PgPool, owner: Uuid) -> Option<Connection> {
             user_id: owner,
             name: "Assistant",
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },
@@ -150,6 +151,7 @@ async fn a_key_finds_its_connection_and_says_if_it_is_paused_or_expired(pool: Pg
             user_id: owner,
             name: "Assistant",
             credential: Credential::Key {
+                secret: &key.value,
                 hash: &key.hash,
                 hint: &key.hint,
             },
