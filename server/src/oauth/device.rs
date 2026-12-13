@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::{
     DEVICE_INTERVAL, DEVICE_INTERVAL_MAX, DEVICE_TTL, SCOPE,
-    client::{ClientError, cli_client},
+    client::cli_client,
     is_our_resource, issuer,
     token::{self, Agreed, Refused, TokenRequest},
 };
@@ -69,10 +69,12 @@ pub(super) async fn start(State(state): State<AppState>, request: Request) -> Re
     {
         return Refused::Target.into_response();
     }
-    let client = match super::client_for(&state, client_id).await {
-        Ok(client) => client,
-        Err(error) => return Refused::InvalidClient(client_error(error)).into_response(),
-    };
+    // Only the first-party CLI: any other client could pose as one to phish a code
+    let client = cli_client(&issuer(&state.app_url));
+    if client_id != client.id {
+        return Refused::InvalidClient("Only the Whatomato CLI can sign in with a device code")
+            .into_response();
+    }
 
     let expires_at = Utc::now() + DEVICE_TTL;
     let stored = async {
@@ -244,14 +246,6 @@ async fn poll_locked(state: &AppState, hash: &[u8; 32], client_id: &str) -> Resu
     oauth_device_codes::mark_used(&mut *transaction, row.id, connection_id).await?;
     transaction.commit().await?;
     Ok(Poll::Tokens(tokens, created, user_id))
-}
-
-const fn client_error(error: ClientError) -> &'static str {
-    match error {
-        ClientError::BadId => "client_id must be the URL of a client metadata document",
-        ClientError::Unreachable => "The client's metadata document couldn't be read",
-        ClientError::Invalid => "The client's metadata document isn't valid",
-    }
 }
 
 /// The user code as stored: upper case, no hyphen. `None` when it isn't one of ours.

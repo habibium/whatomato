@@ -24,6 +24,7 @@ use crate::{
 const APP: &str = "http://localhost:5173";
 const CLIENT: &str = "https://app.example/oauth/client.json";
 const REDIRECT: &str = "https://app.example/callback";
+const CLI_CLIENT: &str = "http://localhost:5173/oauth/cli.json";
 const LOCAL_CLIENT: &str = "https://cli.example/client.json";
 const VERIFIER: &str = "a-code-verifier-that-is-at-least-43-characters-long";
 const EMAIL: &str = "ada@example.com";
@@ -132,13 +133,17 @@ async fn exchange(app: &TestApp, code: &str) -> TestResponse {
 }
 
 async fn refresh(app: &TestApp, refresh_token: &str) -> TestResponse {
+    refresh_as(app, refresh_token, CLIENT).await
+}
+
+async fn refresh_as(app: &TestApp, refresh_token: &str, client_id: &str) -> TestResponse {
     form(
         app,
         "/oauth/token",
         &[
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
-            ("client_id", CLIENT),
+            ("client_id", client_id),
         ],
     )
     .await
@@ -1084,14 +1089,14 @@ async fn whoami(app: &TestApp, bearer: &str) -> TestResponse {
 async fn a_device_code_waits_slows_expires_and_can_be_denied(pool: PgPool) {
     let app = TestApp::new(pool);
     let (_, session) = app.signed_in(EMAIL).await;
-    let started = start_device(&app, CLIENT).await;
+    let started = start_device(&app, CLI_CLIENT).await;
 
     device_error(
-        &poll_device(&app, CLIENT, &started.device_code).await,
+        &poll_device(&app, CLI_CLIENT, &started.device_code).await,
         "authorization_pending",
     );
     device_error(
-        &poll_device(&app, CLIENT, &started.device_code).await,
+        &poll_device(&app, CLI_CLIENT, &started.device_code).await,
         "slow_down",
     );
     // A different client can't collect it, and the code is still the owner's
@@ -1105,11 +1110,11 @@ async fn a_device_code_waits_slows_expires_and_can_be_denied(pool: PgPool) {
         .await
         .unwrap();
     device_error(
-        &poll_device(&app, CLIENT, &started.device_code).await,
+        &poll_device(&app, CLI_CLIENT, &started.device_code).await,
         "expired_token",
     );
 
-    let second = start_device(&app, CLIENT).await;
+    let second = start_device(&app, CLI_CLIENT).await;
     let denied = app
         .call(
             Method::POST,
@@ -1120,7 +1125,7 @@ async fn a_device_code_waits_slows_expires_and_can_be_denied(pool: PgPool) {
         .await;
     assert_eq!(denied.status, StatusCode::OK, "{}", denied.body);
     device_error(
-        &poll_device(&app, CLIENT, &second.device_code).await,
+        &poll_device(&app, CLI_CLIENT, &second.device_code).await,
         "access_denied",
     );
 }
@@ -1129,7 +1134,7 @@ async fn a_device_code_waits_slows_expires_and_can_be_denied(pool: PgPool) {
 async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
     let app = TestApp::new(pool);
     let (_, session) = app.signed_in(EMAIL).await;
-    let started = start_device(&app, CLIENT).await;
+    let started = start_device(&app, CLI_CLIENT).await;
     // Nothing exists until the CLI comes back for the tokens
     assert_eq!(connections(&app, &session).await.len(), 0);
 
@@ -1143,8 +1148,8 @@ async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
         .await;
     assert_eq!(checked.status, StatusCode::OK, "{}", checked.body);
     assert_eq!(checked.body["status"], "ask");
-    assert_eq!(checked.body["client_name"], "Example App");
-    assert_eq!(checked.body["client_host"], "app.example");
+    assert_eq!(checked.body["client_name"], "Whatomato CLI");
+    assert_eq!(checked.body["client_host"], "localhost");
     assert_eq!(checked.body["user_code"], started.user_code);
     assert_eq!(checked.body["can_add"], true);
 
@@ -1165,13 +1170,13 @@ async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
     assert_eq!(connections(&app, &session).await.len(), 0);
     assert_eq!(app.emails_to(EMAIL).len(), 0);
 
-    let issued = poll_device(&app, CLIENT, &started.device_code).await;
+    let issued = poll_device(&app, CLI_CLIENT, &started.device_code).await;
     let (access, refresh_token) = tokens(&issued);
     assert_eq!(connections(&app, &session).await.len(), 1);
     assert_eq!(connections(&app, &session).await[0]["name"], "CLI");
     assert_eq!(app.emails_to(EMAIL).len(), 1);
 
-    let again = poll_device(&app, CLIENT, &started.device_code).await;
+    let again = poll_device(&app, CLI_CLIENT, &started.device_code).await;
     device_error(&again, "expired_token");
 
     let me = whoami(&app, &access).await;
@@ -1181,7 +1186,7 @@ async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
         "CLI"
     );
 
-    let rotated = refresh(&app, &refresh_token).await;
+    let rotated = refresh_as(&app, &refresh_token, CLI_CLIENT).await;
     let (next, _) = tokens(&rotated);
     assert_ne!(next, access);
     assert_eq!(whoami(&app, &next).await.status, StatusCode::OK);
@@ -1191,7 +1196,7 @@ async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
 async fn a_user_code_tried_too_often_is_refused(pool: PgPool) {
     let app = TestApp::new(pool);
     let (_, session) = app.signed_in(EMAIL).await;
-    let started = start_device(&app, CLIENT).await;
+    let started = start_device(&app, CLI_CLIENT).await;
 
     for n in 1..=5 {
         let response = app
@@ -1254,7 +1259,7 @@ async fn the_cli_client_is_this_servers_own_document(pool: PgPool) {
     let refused = form(
         &app,
         "/oauth/device_authorization",
-        &[("client_id", "https://unknown.example/client.json")],
+        &[("client_id", CLIENT)],
     )
     .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
