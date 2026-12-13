@@ -4,7 +4,7 @@
 //! when it looks. If the notice is missed or the channel overflows, that read is the fallback.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -50,29 +50,6 @@ impl Arrivals {
         let _ = sender.send(());
         if sender.receiver_count() == 0 {
             chats.remove(key);
-        }
-    }
-
-    /// One notice per chat in a batch that was just kept
-    pub fn notify_saved(&self, account_id: Uuid, chat_types: &[String], chat_ids: &[String]) {
-        let mut chats = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut seen = HashSet::new();
-        for (chat_type, chat_id) in chat_types.iter().zip(chat_ids) {
-            if !seen.insert((chat_type.as_str(), chat_id.as_str())) {
-                continue;
-            }
-            let key = ChatKey {
-                account_id,
-                chat_type: chat_type.clone(),
-                chat_id: chat_id.clone(),
-            };
-            let Some(sender) = chats.get(&key) else {
-                continue;
-            };
-            let _ = sender.send(());
-            if sender.receiver_count() == 0 {
-                chats.remove(&key);
-            }
         }
     }
 }

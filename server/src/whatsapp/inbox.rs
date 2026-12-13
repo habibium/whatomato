@@ -352,7 +352,7 @@ impl Inbox {
             pool.clone(),
             cipher.clone(),
             readers.clone(),
-            arrivals.clone(),
+            arrivals,
             incoming,
         ));
         tokio::spawn(keep(pool.clone(), readers.clone()));
@@ -361,7 +361,6 @@ impl Inbox {
             cipher.clone(),
             readers.clone(),
             Arc::clone(&imports),
-            arrivals,
         ));
         tokio::spawn(history::index(pool.clone(), cipher.clone()));
         Self {

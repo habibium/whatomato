@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT account_id, chat_type, chat_id, message_id, from_me, sent_at, body\n         FROM inbox_messages\n         WHERE account_id = $1 AND chat_type = $2 AND chat_id = $3 AND message_id = $4",
+  "query": "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,\n                m.kept_seq AS seq\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         WHERE a.user_id = $1 AND m.message_id = $2\n           AND ($3::text IS NULL OR (m.chat_type = $3 AND m.chat_id = $4))\n           AND ($5::timestamptz IS NULL OR m.sent_at >= $5)\n           AND (m.expires_at IS NULL OR m.expires_at > now())\n         LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "body"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inbox_messages",
+            "name": "kept_seq"
+          }
+        }
       }
     ],
     "parameters": {
@@ -86,7 +97,8 @@
         "Uuid",
         "Text",
         "Text",
-        "Text"
+        "Text",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -96,8 +108,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "099045955b51ef354d8eea5e3fadcc475a045c9bd6429648f92443ebe393426b"
+  "hash": "0c5310830b41e196da14492473cbc7db39b4592186919f6b817413e2d100fb6d"
 }

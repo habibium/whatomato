@@ -3490,6 +3490,138 @@ mod reading {
     }
 
     #[sqlx::test]
+    async fn returns_a_message_kept_later_even_when_it_was_sent_earlier(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = Arc::new(connect(&state, owner, &reader()).await);
+
+        keep(&state, owner, ADA, "ME1", 1, "On my way").await;
+        let account_id = account_of(&state, owner).await;
+        keep(&state, owner, ADA, "A0", 40, "Are you coming?").await;
+        let started = Instant::now();
+        let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("ME1"), 0, None))
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "waited for a kept message"
+        );
+        assert_eq!(ids_of(&waited), ["A0"]);
+        assert!(!waited.messages[0].from_me);
+
+        keep(&state, owner, ADA, "ME2", 1, "Leaving now").await;
+        let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller_for_wait,
+                wait_input(ADA, Some("ME2"), 10, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !waiting.is_finished(),
+            "returned before the late message was kept"
+        );
+        keep(&state, owner, ADA, "A2", 50, "I sent this first").await;
+        notify(&state, account_id, ADA);
+        let waited = tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(ids_of(&waited), ["A2"]);
+
+        keep(&state, owner, ADA, "ME3", 1, "Here").await;
+        let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller_for_wait,
+                wait_input(ADA, None, 10, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !waiting.is_finished(),
+            "a message already kept ended the wait"
+        );
+        keep(&state, owner, ADA, "A3", 70, "This one too").await;
+        notify(&state, account_id, ADA);
+        let waited = tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(ids_of(&waited), ["A3"]);
+    }
+
+    #[sqlx::test]
+    async fn a_message_from_history_is_not_a_new_arrival(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        keep(&state, owner, ADA, "H1", 5, "Synced").await;
+        sqlx::query!("UPDATE inbox_messages SET live = false WHERE message_id = 'H1'")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+
+        let skipped = wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 0, None))
+            .await
+            .unwrap();
+        assert!(skipped.timed_out && skipped.messages.is_empty());
+        assert_eq!(skipped.after.as_deref(), Some("A1"));
+
+        let none = wait_for_message(&state, &caller, wait_input(ADA, None, 0, None))
+            .await
+            .unwrap();
+        assert!(none.timed_out && none.messages.is_empty());
+        assert_eq!(none.after.as_deref(), Some("H1"));
+
+        let again = wait_for_message(
+            &state,
+            &caller,
+            wait_input(ADA, none.after.as_deref(), 0, None),
+        )
+        .await
+        .unwrap();
+        assert!(again.timed_out && again.messages.is_empty());
+    }
+
+    #[sqlx::test]
+    async fn an_edit_leaves_a_message_where_it_was_kept(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 20, "Hello").await;
+        keep(&state, owner, ADA, "A2", 10, "See you").await;
+        let account = account_of(&state, owner).await;
+        let kept = inbox_messages::find_in_account(&state.pool, account, "contact", ADA, "A2")
+            .await
+            .unwrap()
+            .unwrap();
+        let seq = kept.seq;
+        inbox_messages::replace_body(&state.pool, &kept, &kept.body, &[])
+            .await
+            .unwrap();
+        let again = inbox_messages::find_in_account(&state.pool, account, "contact", ADA, "A2")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.seq, seq);
+        let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("A2"), 0, None))
+            .await
+            .unwrap();
+        assert!(waited.timed_out && waited.messages.is_empty());
+    }
+
+    #[sqlx::test]
     async fn times_out_when_nothing_arrives_and_says_to_call_again(pool: PgPool) {
         let state = state(pool);
         let owner = user(&state.pool).await;

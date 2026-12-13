@@ -54,6 +54,8 @@ pub struct Kept {
     pub from_me: bool,
     pub sent_at: DateTime<Utc>,
     pub body: Vec<u8>,
+    /// Arrival order. An edit leaves it unchanged. `sent_at` is the sender's WhatsApp time.
+    pub seq: i64,
 }
 
 pub struct ChatSummary {
@@ -86,8 +88,8 @@ pub async fn save(db: impl PgExecutor<'_>, message: NewMessage<'_>) -> sqlx::Res
     Ok(())
 }
 
-/// Keeps a batch of one account's messages, skipping those already kept, and says how many were
-/// new
+/// Keeps a batch imported from the phone's history, skipping rows already kept, and says how
+/// many were new. Each row is stored with `live` false, so a wait does not return it.
 pub async fn save_many(
     db: impl PgExecutor<'_>,
     account_id: Uuid,
@@ -96,9 +98,9 @@ pub async fn save_many(
     let saved = sqlx::query!(
         "INSERT INTO inbox_messages
              (account_id, chat_type, chat_id, message_id, from_me, sent_at, expires_at, body,
-              terms)
+              terms, live)
          SELECT $1, chat_type, chat_id, message_id, from_me, sent_at, expires_at, body,
-                terms::integer[]
+                terms::integer[], false::boolean
          FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::timestamptz[],
                      $7::timestamptz[], $8::bytea[], $9::text[])
               AS m (chat_type, chat_id, message_id, from_me, sent_at, expires_at, body, terms)
@@ -127,7 +129,7 @@ pub async fn find_in_account(
 ) -> sqlx::Result<Option<Kept>> {
     sqlx::query_as!(
         Kept,
-        "SELECT account_id, chat_type, chat_id, message_id, from_me, sent_at, body
+        "SELECT account_id, chat_type, chat_id, message_id, from_me, sent_at, body, kept_seq AS seq
          FROM inbox_messages
          WHERE account_id = $1 AND chat_type = $2 AND chat_id = $3 AND message_id = $4",
         account_id,
@@ -164,7 +166,7 @@ pub async fn replace_body(
 pub async fn without_terms(db: impl PgExecutor<'_>, limit: i64) -> sqlx::Result<Vec<Kept>> {
     sqlx::query_as!(
         Kept,
-        "SELECT account_id, chat_type, chat_id, message_id, from_me, sent_at, body
+        "SELECT account_id, chat_type, chat_id, message_id, from_me, sent_at, body, kept_seq AS seq
          FROM inbox_messages
          WHERE terms IS NULL
          LIMIT $1",
@@ -305,7 +307,8 @@ pub async fn page(
     let (before_at, before_id) = before.unzip();
     sqlx::query_as!(
         Kept,
-        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,
+                m.kept_seq AS seq
          FROM inbox_messages m
          JOIN whatsapp_accounts a ON a.id = m.account_id
          WHERE a.user_id = $1
@@ -339,7 +342,8 @@ pub async fn matching(
     let (before_at, before_id) = before.unzip();
     sqlx::query_as!(
         Kept,
-        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,
+                m.kept_seq AS seq
          FROM inbox_messages m
          JOIN whatsapp_accounts a ON a.id = m.account_id
          WHERE a.user_id = $1 AND m.terms @> $2
@@ -370,7 +374,8 @@ pub async fn find(
     let (chat_type, chat_id) = scope.chat.unzip();
     sqlx::query_as!(
         Kept,
-        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,
+                m.kept_seq AS seq
          FROM inbox_messages m
          JOIN whatsapp_accounts a ON a.id = m.account_id
          WHERE a.user_id = $1 AND m.message_id = $2
@@ -388,40 +393,60 @@ pub async fn find(
     .await
 }
 
-/// Messages strictly newer than `after`, oldest first. `include_own` keeps the owner's messages;
-/// otherwise only other people's are returned.
-pub async fn following(
-    db: impl PgExecutor<'_>,
-    scope: Scope<'_>,
-    after: Option<(DateTime<Utc>, &str)>,
-    include_own: bool,
-    limit: i64,
-) -> sqlx::Result<Vec<Kept>> {
+/// The last message kept in the scope, by arrival rather than by `sent_at`
+pub async fn last_kept(db: impl PgExecutor<'_>, scope: Scope<'_>) -> sqlx::Result<Option<Kept>> {
     let (chat_type, chat_id) = scope.chat.unzip();
-    let (after_at, after_id) = after.unzip();
     sqlx::query_as!(
         Kept,
-        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,
+                m.kept_seq AS seq
          FROM inbox_messages m
          JOIN whatsapp_accounts a ON a.id = m.account_id
          WHERE a.user_id = $1
            AND ($2::text IS NULL OR (m.chat_type = $2 AND m.chat_id = $3))
            AND ($4::timestamptz IS NULL OR m.sent_at >= $4)
-           AND (
-             $5::timestamptz IS NULL
-             OR m.sent_at > $5
-             OR (m.sent_at = $5 AND m.message_id > $6)
-           )
-           AND ($7::boolean OR NOT m.from_me)
            AND (m.expires_at IS NULL OR m.expires_at > now())
-         ORDER BY m.sent_at ASC, m.message_id ASC
-         LIMIT $8",
+         ORDER BY m.kept_seq DESC
+         LIMIT 1",
         scope.user_id,
         chat_type,
         chat_id,
         scope.since,
-        after_at,
-        after_id,
+    )
+    .fetch_optional(db)
+    .await
+}
+
+/// Messages kept after `after`, oldest kept first. A row imported from the phone's history is
+/// left out. `include_own` keeps the owner's messages; otherwise only other people's are returned.
+pub async fn following(
+    db: impl PgExecutor<'_>,
+    scope: Scope<'_>,
+    after: Option<i64>,
+    include_own: bool,
+    limit: i64,
+) -> sqlx::Result<Vec<Kept>> {
+    let (chat_type, chat_id) = scope.chat.unzip();
+    sqlx::query_as!(
+        Kept,
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body,
+                m.kept_seq AS seq
+         FROM inbox_messages m
+         JOIN whatsapp_accounts a ON a.id = m.account_id
+         WHERE a.user_id = $1
+           AND ($2::text IS NULL OR (m.chat_type = $2 AND m.chat_id = $3))
+           AND ($4::timestamptz IS NULL OR m.sent_at >= $4)
+           AND ($5::bigint IS NULL OR m.kept_seq > $5)
+           AND m.live
+           AND ($6::boolean OR NOT m.from_me)
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+         ORDER BY m.kept_seq ASC
+         LIMIT $7",
+        scope.user_id,
+        chat_type,
+        chat_id,
+        scope.since,
+        after,
         include_own,
         limit,
     )

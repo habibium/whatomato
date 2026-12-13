@@ -21,7 +21,6 @@ use crate::{
     crypto::Cipher,
     db::{history_chunks, inbox_messages, whatsapp_accounts},
     scheduler::RecipientType,
-    whatsapp::arrivals::Arrivals,
 };
 
 /// How long the import waits before looking again after a failure, or for a chunk it wasn't woken
@@ -100,18 +99,12 @@ fn context(account_id: Uuid, message_id: &str) -> Vec<u8> {
 }
 
 /// Imports held chunks one at a time, oldest first, for as long as the server runs
-pub(super) async fn import(
-    pool: PgPool,
-    cipher: Cipher,
-    readers: Readers,
-    imports: Arc<Notify>,
-    arrivals: Arrivals,
-) {
+pub(super) async fn import(pool: PgPool, cipher: Cipher, readers: Readers, imports: Arc<Notify>) {
     loop {
         match history_chunks::oldest(&pool).await {
             Ok(Some(chunk)) => {
                 let (account_id, message_id) = (chunk.account_id, chunk.message_id.clone());
-                if let Err(error) = import_chunk(&pool, &cipher, &readers, &arrivals, chunk).await {
+                if let Err(error) = import_chunk(&pool, &cipher, &readers, chunk).await {
                     tracing::warn!(%account_id, message_id, "couldn't import WhatsApp history: {error:#}");
                     tokio::time::sleep(RETRY).await;
                 }
@@ -134,7 +127,6 @@ async fn import_chunk(
     pool: &PgPool,
     cipher: &Cipher,
     readers: &Readers,
-    arrivals: &Arrivals,
     chunk: history_chunks::Chunk,
 ) -> anyhow::Result<()> {
     let account_id = chunk.account_id;
@@ -162,7 +154,7 @@ async fn import_chunk(
             return Ok(());
         }
     };
-    let imported = keep(pool, cipher, arrivals, account_id, parsed.messages).await?;
+    let imported = keep(pool, cipher, account_id, parsed.messages).await?;
     whatsapp_accounts::add_history_import(
         pool,
         account_id,
@@ -180,7 +172,6 @@ async fn import_chunk(
 async fn keep(
     pool: &PgPool,
     cipher: &Cipher,
-    arrivals: &Arrivals,
     account_id: Uuid,
     messages: Vec<Imported>,
 ) -> anyhow::Result<u64> {
@@ -217,9 +208,7 @@ async fn keep(
         let sealed =
             tokio::task::spawn_blocking(move || seal_batch(&cipher, account_id, batch)).await??;
         let saved = inbox_messages::save_many(pool, account_id, &sealed).await?;
-        if saved > 0 {
-            arrivals.notify_saved(account_id, &sealed.chat_types, &sealed.chat_ids);
-        }
+        // Already on the phone. A wait only hears a message kept as it arrived.
         imported += saved;
     }
     Ok(imported)
