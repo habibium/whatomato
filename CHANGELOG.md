@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.9.0] - 2026-12-13
+
+### Features
+
+- The device authorization grant (eca1d97)
+- The device code consent page (c3133cc)
+- **cli:** Sign in and call the tools (3dde0cd)
+
+### Bug Fixes
+
+- Keep the device decision on screen after approval (3233888)
+- Only the Whatomato CLI can start a device sign-in (4af3f40)
+
+### Documentation
+
+- How to use the command line (c45aa2e)
+
+### Maintenance
+
+- whatsapp-core from its v0.2.0 tag (b5c81e5)
+- The changelog spaces its versions and keeps tool names in lower case (fb371bd)
+
 ## [0.8.0] - 2026-12-01
 
 ### Refactoring
@@ -12,8 +34,9 @@
 
 ### Maintenance
 
-- Whatsapp-rust 0.8.0 from crates.io (1a189b7)
-- Whatsapp-core from its v0.1.0 tag (9e7c4f0)
+- whatsapp-rust 0.8.0 from crates.io (1a189b7)
+- whatsapp-core from its v0.1.0 tag (9e7c4f0)
+
 ## [0.7.0] - 2026-11-30
 
 ### Features
@@ -23,6 +46,7 @@
 ### Documentation
 
 - Reading chats, approvals, MCP tools and limits cover reactions (b47fbcf)
+
 ## [0.6.0] - 2026-11-29
 
 ### Features
@@ -42,6 +66,7 @@
 ### Maintenance
 
 - Format the passkey re-check with nightly rustfmt, as CI does (0b9f674)
+
 ## [0.5.1] - 2026-11-26
 
 ### Features
@@ -65,12 +90,14 @@
 
 - Pass clippy 1.100, which CI runs (ce43a68)
 - The docs deploy on each stable release, or by hand, and every other change only builds them (d8c496b)
+
 ## [0.5.0] - 2026-11-22
 
 ### Features
 
 - Owners can keep every chat's history, the phone's included, and choose how far back each agent reads (b077e3d)
 - Agents can open the pictures and files in chats they read, and send their own (a9bdeed)
+
 ## [0.4.1] - 2026-11-18
 
 ### Bug Fixes
@@ -81,6 +108,7 @@
 ### Maintenance
 
 - Concurrency checks read through a pool of their own runtime, not one already shut down (9fbf24a)
+
 ## [0.4.0] - 2026-11-18
 
 ### Features
@@ -102,6 +130,7 @@
 ### Documentation
 
 - Reading chats, what it keeps and how to turn it on (9bb0442)
+
 ## [0.3.0] - 2026-11-16
 
 ### Features
@@ -112,11 +141,13 @@
 ### Bug Fixes
 
 - Update Claude Code setup instructions to include scope parameter in command (2efc040)
+
 ## [0.2.1] - 2026-11-16
 
 ### Maintenance
 
 - **server:** The agent rate limit tests no longer fail on a slow machine (0a22fda)
+
 ## [0.2.0] - 2026-11-16
 
 ### Features
@@ -144,6 +175,7 @@
 - Add a self-hosting section to the README: Compose, HTTPS, upgrades and backups (ffe7b7c)
 - Agent access in the README: connecting an agent, permissions, approvals, limits and what is stored (79c44d7)
 - The Agents pages and the README say that a schedule an agent changed is its own, and that an agent holds at most 50 (0b7d30c)
+
 ## [0.1.5] - 2026-11-12
 
 ### Features
@@ -153,11 +185,13 @@
 ### Bug Fixes
 
 - Give the memory from password hashing back after each sign-up and sign-in (7147ffd)
+
 ## [0.1.4] - 2026-11-08
 
 ### Features
 
 - Send at sunrise or sunset, or minutes before or after, moving with the sun each day (4b4d6a9)
+
 ## [0.1.3] - 2026-11-08
 
 ### Features
@@ -168,11 +202,13 @@
 ### Bug Fixes
 
 - **web:** Highlight variables in text that's already there when a dialog opens (7bc50dd)
+
 ## [0.1.2] - 2026-11-07
 
 ### Features
 
 - Variables like {{first_name}} and {{date}} in messages, suggested as you type, highlighted, and filled in as each goes out (62965b7)
+
 ## [0.1.1] - 2026-11-07
 
 ### Features
@@ -180,11 +216,13 @@
 - **web:** A product shell with a side nav, and every screen reworked to read as finished (0e6db5c)
 - **email:** Show the Whatomato logo in every email (a0906de)
 - Contacts from the phone, picked and shown by name, with their pictures (3fd1874)
+
 ## [0.1.0] - 2026-11-05
 
 ### Features
 
 - Replace the TypeScript app with the Rust rewrite (ec586d4)
+
 ## [0.1.0-alpha.9] - 2026-11-05
 
 ### Features
@@ -195,6 +233,7 @@
 ### Documentation
 
 - Say how scheduling behaves, and that message text is stored unencrypted (553f252)
+
 ## [0.1.0-alpha.8] - 2026-11-04
 
 ### Features
@@ -229,6 +268,7 @@
 - **server:** Check PgStore against upstream's in-memory store with seeded random operations (be4a6aa)
 - **server:** Keep the WhatsApp spike as an example for checking the library against a real phone (e4322bf)
 - Tell clippy that WhatsApp and WebAuthn are names, not code (fc549eb)
+
 ## [0.1.0-alpha.7] - 2026-11-01
 
 ### Features
@@ -239,6 +279,7 @@
 ### Bug Fixes
 
 - **deps:** Update rustls, rustls-webpki, webpki-roots, ctutils and tokio (0fc0e04)
+
 ## [0.1.0-alpha.6] - 2026-10-31
 
 ### Features
@@ -343,6 +384,7 @@ now takes the app state. (1ede79b)
 Sign-in keeps the per-account rate limit ahead of the lookup and now
 answers with the two-factor union. Settings show two-step verification
 above passkeys, and the session-holding test helper lives on TestApp. (af922f7)
+
 ## [0.1.0-alpha.5] - 2026-10-29
 
 ### Features
@@ -358,6 +400,7 @@ above passkeys, and the session-holding test helper lives on TestApp. (af922f7)
 ### Maintenance
 
 - Run server tests against Postgres (f0c7584)
+
 ## [0.1.0-alpha.4] - 2026-09-28
 
 ### Features
@@ -371,12 +414,14 @@ above passkeys, and the session-holding test helper lives on TestApp. (af922f7)
 ### Other
 
 - Remove eyebrows (52cb63a)
+
 ## [0.1.0-alpha.3] - 2026-09-16
 
 ### Maintenance
 
 - Move version and edition to workspace root (5e13337)
 - Add compression and caching headers for web assets (4185851)
+
 ## [0.1.0-alpha.2] - 2026-09-16
 
 ### Features
@@ -387,6 +432,7 @@ above passkeys, and the session-holding test helper lives on TestApp. (af922f7)
 - **web:** Redesign the auth layout and signup form (552499b)
 - **web:** Set trigger mode to fixed for TanStack Devtools (e9b509b)
 - Implement 404 (ab362e2)
+
 ## [0.1.0-alpha.1] - 2026-09-14
 
 ### Features
@@ -477,4 +523,3 @@ above passkeys, and the session-holding test helper lives on TestApp. (af922f7)
 - Update package.json (10eb32f)
 - Update pnpm-workspace.yaml (0f7342e)
 - Update .gitignore (69b4718)
-
