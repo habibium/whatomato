@@ -582,7 +582,7 @@ function ConnectionDetails({
           if (!isOpen) setDialog(null)
         }}
         title="Confirm it’s you"
-        description="Changing what an agent may do needs your password or a passkey."
+        description="Enter your password to copy messages this connection may read. A passkey saves the change, and older messages stay unreadable to it."
         confirmLabel="Save permissions"
         onConfirm={saveGrant}
       />
@@ -592,7 +592,7 @@ function ConnectionDetails({
           if (!isOpen) setDialog(null)
         }}
         title="Replace the access key?"
-        description={`The key ending ${connection.key_hint} stops working as soon as you confirm. You’ll see the new key once, on the next screen. Messages kept before this won’t open for this connection.`}
+        description={`The key ending ${connection.key_hint} stops working as soon as you confirm. You’ll see the new key once. Enter your password to copy messages it may read onto the new key. A passkey replaces the key and leaves those messages unreadable to it.`}
         confirmLabel="Replace the key"
         confirmVariant="destructive"
         onConfirm={rotate}

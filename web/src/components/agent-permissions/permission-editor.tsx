@@ -293,13 +293,13 @@ function ChatsSection({ value, onChange }: SectionProps) {
 /** What Whatomato keeps of the chats, as the owner chose on the WhatsApp page. */
 function keptCopy(history: History) {
   if (history === 'off') {
-    return 'For a chat it may read, Whatomato keeps the last 7 days of messages, sealed so only this connection can open them. A chat it is newly allowed to read shows messages from then on. No other chat is stored, and what it kept is deleted within minutes of you turning reading off.'
+    return 'For a chat it may read, Whatomato keeps the last 7 days, sealed to you and to this connection. Enter your password when you save to copy messages it could not read before. A passkey saves the change and leaves those messages unreadable to it. No other chat is stored.'
   }
   const kept =
     history === 'all'
-      ? 'messages for as long as you keep them'
+      ? 'every message'
       : `messages from the last ${history.days} days`
-  return `You chose to keep ${kept} on the WhatsApp page. Whatomato still stores a chat only while some connection may already read it, sealed to that connection. This one reads only the chats you allow here, and no further back than you choose.`
+  return `You chose to keep ${kept} on the WhatsApp page, including chats no agent may read yet. They are sealed to you. Enter your password when you allow this connection to read a chat, and it is given what it may read. A passkey saves the change and leaves older messages unreadable to it.`
 }
 
 function StrangersSection({ value, onChange }: SectionProps) {

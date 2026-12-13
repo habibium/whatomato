@@ -122,7 +122,7 @@ function ResetPassword() {
   return (
     <AuthLayout
       title="Choose a new password."
-      description="Once it's saved, every device is signed out and you sign in with the new one."
+      description="Once it's saved, every device is signed out. Messages kept until now can only be read by connections that already had them."
       action={<Button label="Sign in" variant="ghost" href={SIGNIN_HREF} />}
     >
       <form

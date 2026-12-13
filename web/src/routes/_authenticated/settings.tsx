@@ -11,6 +11,7 @@ import { AppFrame } from '@/components/app-frame'
 import { NotificationsSection } from '@/components/notifications-section'
 import { PageHeading } from '@/components/page-heading'
 import { PasskeysSection } from '@/components/passkeys-section'
+import { PasswordSection } from '@/components/password-section'
 import { SettingsSection } from '@/components/settings-section'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { TwoFactorSection } from '@/components/two-factor-section'
@@ -63,6 +64,8 @@ function Settings() {
           </MetadataList>
         </SettingsSection>
 
+        <Divider />
+        <PasswordSection />
         <Divider />
         <TwoFactorSection />
         <Divider />

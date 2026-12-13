@@ -27,31 +27,31 @@ const CHOICES: ReadonlyArray<{
     value: 'off',
     label: 'Only chats an agent may read',
     description:
-      'The last 7 days of the chats you let an agent read. No other chat is stored.',
+      'The last 7 days of the chats you let an agent read. No other chat is stored. Each message is sealed to you and to the connections that may read it.',
   },
   {
     value: { days: 30 },
     label: 'Every chat, the last 30 days',
     description:
-      'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
+      'Keeps every chat for this long, including what your phone sends when WhatsApp links. A connection sees a chat after you allow it and enter your password.',
   },
   {
     value: { days: 90 },
     label: 'Every chat, the last 3 months',
     description:
-      'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
+      'Keeps every chat for this long, including what your phone sends when WhatsApp links. A connection sees a chat after you allow it and enter your password.',
   },
   {
     value: { days: 365 },
     label: 'Every chat, the last year',
     description:
-      'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
+      'Keeps every chat for this long, including what your phone sends when WhatsApp links. A connection sees a chat after you allow it and enter your password.',
   },
   {
     value: 'all',
     label: 'Every chat, everything',
     description:
-      'As much as your phone sends when WhatsApp links, and every message after it.',
+      'As much as your phone sends when WhatsApp links, and every message after it, sealed to you until you let a connection read it.',
   },
 ]
 
@@ -132,9 +132,9 @@ export function MessageHistorySection({
           Message history
         </Heading>
         <Text color="secondary" xstyle={styles.measure}>
-          What Whatomato keeps, encrypted, for the agents you let read your
-          chats. An agent still reads only the chats you allow on its page, and
-          no further back than you choose there.
+          What Whatomato keeps for the agents you let read your chats. It is
+          sealed to you. An agent reads only the chats you allow, and only as
+          far back as you choose, once you enter your password for that change.
         </Text>
       </VStack>
       <RadioList
@@ -194,7 +194,7 @@ function choices(current: History) {
       value: current,
       label: `Every chat, the last ${days} days`,
       description:
-        'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
+        'Keeps every chat for this long, including what your phone sends when WhatsApp links. A connection sees a chat after you allow it and enter your password.',
     },
   ]
 }

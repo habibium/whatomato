@@ -377,7 +377,7 @@ function CreateForm({ presets, onCreated }: CreateFormProps) {
           if (!isOpen) setPending(null)
         }}
         title="Confirm it’s you"
-        description="An access key can send messages from your number, so creating one needs your password or a passkey."
+        description="Enter your password to copy messages this connection may read. A passkey creates the key and leaves older messages unreadable to it."
         confirmLabel="Create connection"
         onConfirm={create}
       />

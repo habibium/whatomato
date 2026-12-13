@@ -275,7 +275,7 @@ function NoticeBanner({ notice }: { notice: Notice }) {
     <Banner
       status="success"
       title="Your password is changed."
-      description="Sign in with the new one. Every device that was signed in has been signed out."
+      description="Sign in with the new one. Every device that was signed in has been signed out. Messages kept until the reset can only be read by connections that already had them."
       isDismissable
     />
   )

@@ -348,7 +348,7 @@ export function AgentConsent({
           if (!isOpen) setPending(null)
         }}
         title="Confirm it’s you"
-        description={`${ask.clientName} will be able to act on your WhatsApp within these permissions, so connecting it needs your password or a passkey.`}
+        description={`Enter your password to copy messages this connection may read. A passkey connects ${ask.clientName} and leaves older messages unreadable to it.`}
         confirmLabel={choice === NEW_CONNECTION ? 'Allow' : 'Sign in again'}
         onConfirm={confirm}
       />
