@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.1] - 2026-12-13
+
+### Bug Fixes
+
+- The image copies the cli crate the workspace lists (27db9a5)
+
 ## [0.9.0] - 2026-12-13
 
 ### Features
