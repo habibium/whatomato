@@ -106,12 +106,88 @@ jobs:
           sleep 60
           purge
 
+  # The release is not created until these binaries exist. Linux is static
+  # musl, so it does not need the host glibc or a keychain library.
+  cli:
+    name: CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: write
+    strategy:
+      # one target failing should still show the result of the others
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          # macos-latest is arm64. macos-13 is gone; this is the native Intel runner.
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install musl-gcc
+        if: contains(matrix.target, 'linux-musl')
+        # ring compiles C, so the musl target needs a C compiler that targets musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            *linux-musl)
+              triple=$(printf '%s' "$TARGET" | tr '-' '_')
+              # ring's C must target musl. musl-gcc as the linker emits a binary
+              # that needs /lib/ld-musl-*.so.1; rustc's linker emits a static one.
+              export "CC_${triple}=musl-gcc"
+              ;;
+          esac
+          cargo build --locked --release -p whatomato-cli --target "$TARGET"
+      - name: Package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          bin_dir="target/${TARGET}/release"
+          name="whatomato-${version}-${TARGET}"
+          mkdir -p dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # -a selects zip from the suffix. The Windows image's tar supports it.
+            tar -a -cf "dist/${name}.zip" -C "$bin_dir" whatomato.exe
+          else
+            tar -czf "dist/${name}.tar.gz" -C "$bin_dir" whatomato
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          # the tar.gz or zip is already compressed
+          compression-level: 0
+
   github-release:
     name: GitHub release
-    needs: deploy
+    needs: [deploy, cli]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -135,6 +211,22 @@ jobs:
           args: --strip all ${{ steps.range.outputs.args }}
         env:
           OUTPUT: RELEASE_NOTES.md
-      - env:
+      - uses: actions/download-artifact@v8
+        with:
+          path: cli-dist
+          pattern: cli-*
+          merge-multiple: true
+      - name: Checksums and GitHub release
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file "${{ steps.changelog.outputs.changelog }}" ${{ env.PRERELEASE == 'true' && '--prerelease' || '' }}
+        run: |
+          set -euo pipefail
+          (
+            cd cli-dist
+            rm -f SHA256SUMS
+            sha256sum -- * | sort -k 2 > SHA256SUMS
+          )
+          gh release create "$GITHUB_REF_NAME" cli-dist/* \
+            --verify-tag \
+            --notes-file "${{ steps.changelog.outputs.changelog }}" \
+            ${{ env.PRERELEASE == 'true' && '--prerelease' || '' }}
