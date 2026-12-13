@@ -592,7 +592,7 @@ function ConnectionDetails({
           if (!isOpen) setDialog(null)
         }}
         title="Replace the access key?"
-        description={`The key ending ${connection.key_hint} stops working as soon as you confirm. You’ll see the new key once, on the next screen.`}
+        description={`The key ending ${connection.key_hint} stops working as soon as you confirm. You’ll see the new key once, on the next screen. Messages kept before this won’t open for this connection.`}
         confirmLabel="Replace the key"
         confirmVariant="destructive"
         onConfirm={rotate}

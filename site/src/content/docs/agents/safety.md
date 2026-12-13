@@ -41,5 +41,5 @@ WhatsApp's terms don't allow automated messaging, and it bans accounts for it. A
 
 1. On the **Agents** page choose **Pause all**. Every agent is refused from that moment.
 2. Read **Activity** to see what each connection did.
-3. Revoke the connection you don't trust, or replace its key if the key leaked.
+3. Revoke the connection you don't trust, or replace its key if the key leaked. Replacing the key means that connection can no longer open messages kept before the new key.
 4. If you didn't create a connection you see there, change your password and turn on [two-step verification](/guides/account-security/#two-step-verification).

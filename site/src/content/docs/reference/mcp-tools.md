@@ -284,7 +284,7 @@ Searches the text of the kept messages, in one chat or in every chat the connect
 | `query` | string, required | 2 to 100 characters. Upper and lower case match alike. |
 | `recipient_type`, `recipient` | | Give both to search one chat, or neither to search them all. |
 
-Returns up to 20 `matches`, newest first, with `more`, `searched_all` and `readable_since`. A search opens at most the latest 5,000 messages holding the query's [search terms](/agents/reading-chats/#whats-kept), or the latest 3,000 messages for a two-letter query, which is too short for them; `searched_all` is false when there were more.
+Returns up to 20 `matches`, newest first, with `more`, `searched_all` and `readable_since`. A search opens at most the latest 3,000 messages this connection can read; `searched_all` is false when older kept messages were not opened.
 
 ## Limits
 

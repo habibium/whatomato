@@ -32,17 +32,20 @@ const CHOICES: ReadonlyArray<{
   {
     value: { days: 30 },
     label: 'Every chat, the last 30 days',
-    description: 'Includes what your phone sends when WhatsApp links.',
+    description:
+      'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
   },
   {
     value: { days: 90 },
     label: 'Every chat, the last 3 months',
-    description: 'Includes what your phone sends when WhatsApp links.',
+    description:
+      'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
   },
   {
     value: { days: 365 },
     label: 'Every chat, the last year',
-    description: 'Includes what your phone sends when WhatsApp links.',
+    description:
+      'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
   },
   {
     value: 'all',
@@ -190,7 +193,8 @@ function choices(current: History) {
     {
       value: current,
       label: `Every chat, the last ${days} days`,
-      description: 'Includes what your phone sends when WhatsApp links.',
+      description:
+        'Keeps chats an agent may already read for this long, including what your phone sends for those chats when WhatsApp links.',
     },
   ]
 }

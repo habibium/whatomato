@@ -11,7 +11,7 @@ Dump the database:
 docker compose exec -T db pg_dump -U whatomato whatomato > whatomato.sql
 ```
 
-Keep `ENCRYPTION_KEY` somewhere other than with the dumps. The two together reveal every secret the key protects.
+Keep `ENCRYPTION_KEY` somewhere other than with the dumps. The two together reveal every secret that key protects. They do not reveal kept WhatsApp messages, which are sealed to each connection. They do reveal the sender and text of a message an agent has already quoted or reacted to, which is kept with that delivery.
 
 ## What a restore brings back
 

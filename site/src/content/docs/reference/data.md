@@ -49,9 +49,9 @@ Whatomato doesn't download your chat history, and it stores no message you recei
 
 ### With reading on
 
-For the chats some connection may read, each message is kept for 7 days; while you keep message history, every chat's messages are kept as long as you chose. Which chat, when, and whether you sent it are in the clear; who wrote it and the text are encrypted. Each message also has search terms, keyed hashes of short slices of its text that don't give the text away. Pictures and files aren't kept, only their captions and file names. View-once messages are never kept. See [Reading chats](/agents/reading-chats/#whats-kept).
+For a chat some connection may already read, each message is kept for 7 days, or for as long as you chose under message history. Which chat, when, and whether you sent it are in the clear. Who wrote it and the text are sealed to that connection, not with `ENCRYPTION_KEY`, so a dump of the database together with that key cannot read them. A reply or reaction an agent has queued also keeps a copy of that message's sender and text, sealed with `ENCRYPTION_KEY`, with the delivery. A connection opens kept messages only while a request presents its access key or access token. Pictures and files aren't kept, only their captions and file names. View-once messages are never kept. See [Reading chats](/agents/reading-chats/#whats-kept).
 
-The history your phone sends when it links is held encrypted until it's imported, then deleted.
+The history your phone sends when it links is sealed to the connections that may already read those chats as it arrives. It isn't stored as a separate copy.
 
 ## Notifications
 
@@ -72,4 +72,4 @@ There is no way to delete an account from the app yet. Only whoever runs the ins
 
 ## For operators
 
-A dump of the database together with `ENCRYPTION_KEY` reveals every secret above. Keep them apart. See [Backups and restores](/self-hosting/backups/).
+A dump of the database together with `ENCRYPTION_KEY` reveals the secrets that key seals. It does not reveal kept WhatsApp messages. Keep the key apart from backups anyway. See [Backups and restores](/self-hosting/backups/).
