@@ -40,6 +40,7 @@ Run `whatomato <command> --help` for a command's flags. The usual ones:
 - `whatomato whoami`
 - `whatomato chats list` and `whatomato chats find "Ada"`
 - `whatomato messages read --type contact --recipient +8801711111111`
+- `whatomato messages wait --type contact --recipient +8801711111111 --after MESSAGE_ID`
 - `whatomato messages search "invoice" --type contact --recipient +8801711111111`
 - `whatomato send --type contact --recipient +8801711111111 --body "Hello"`
 - `whatomato react --type group --recipient GROUP_ID --message-id MESSAGE_ID --emoji "👍"`
@@ -51,6 +52,8 @@ Run `whatomato <command> --help` for a command's flags. The usual ones:
 - `whatomato attachment get --type contact --recipient +8801711111111 --message-id MESSAGE_ID --out photo.jpg`
 
 Find a chat before sending. Use the `recipient` and `recipient_type` it returns. A phone number needs its country code.
+
+To hold a conversation, read the chat, reply, then wait for the next message and reply again. Pass `--after` as the newest message id from `messages read` or the previous wait, so a message that arrives between calls is not missed. A wait that finds nothing prints that no message arrived yet and exits 0. Call it again with the same `--after`. It waits 25 seconds unless you pass `--timeout`, which cannot be more than 50. It ignores your own messages unless you pass `--include-own`, including messages this sign-in just sent.
 
 ## Exit codes
 

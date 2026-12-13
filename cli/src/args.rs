@@ -80,6 +80,8 @@ pub enum Chats {
 pub enum Messages {
     /// Read one chat, the latest messages first.
     Read(ReadArgs),
+    /// Wait for the next message in one chat.
+    Wait(WaitArgs),
     /// Search message text.
     Search(SearchArgs),
 }
@@ -219,6 +221,23 @@ pub struct ReadArgs {
     /// How many messages, from 1 to 50. 20 when left out.
     #[arg(long)]
     pub limit: Option<u32>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct WaitArgs {
+    #[arg(long = "type", value_enum)]
+    pub kind: ChatKind,
+    #[arg(long)]
+    pub recipient: String,
+    /// A message id from `messages read` or an earlier wait. Pass it so none is missed between calls.
+    #[arg(long)]
+    pub after: Option<String>,
+    /// How long to wait, in seconds. 25 when left out, and at most 50.
+    #[arg(long)]
+    pub timeout: Option<u32>,
+    /// Also return your own messages. Without this, only other people's are returned.
+    #[arg(long)]
+    pub include_own: bool,
 }
 
 #[derive(Debug, clap::Args)]

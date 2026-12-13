@@ -45,6 +45,16 @@ pub fn work(command: &Command) -> Result<Work<'_>, Failure> {
                 ("limit", read.limit.map(|number| json!(number))),
             ]),
         ),
+        Command::Messages(crate::args::Messages::Wait(wait)) => tool(
+            "wait_for_message",
+            object([
+                ("recipient_type", Some(json!(wait.kind.as_str()))),
+                ("recipient", Some(json!(wait.recipient))),
+                ("after", wait.after.as_deref().map(|text| json!(text))),
+                ("timeout_seconds", wait.timeout.map(|number| json!(number))),
+                ("include_own", wait.include_own.then_some(json!(true))),
+            ]),
+        ),
         Command::Messages(crate::args::Messages::Search(search)) => {
             tool("search_messages", search_args(search)?)
         }
@@ -420,6 +430,34 @@ mod tests {
         .unwrap();
         let error = work(&cli.command).unwrap_err();
         assert_eq!(error.code(), 2);
+    }
+
+    #[test]
+    fn waiting_for_a_message_names_the_tool() {
+        let cli = Cli::parse_from([
+            "whatomato",
+            "messages",
+            "wait",
+            "--type",
+            "contact",
+            "--recipient",
+            "+8801711111111",
+            "--after",
+            "A1",
+            "--timeout",
+            "10",
+            "--include-own",
+        ])
+        .unwrap();
+        let Work::Tool { name, arguments } = work(&cli.command).unwrap() else {
+            panic!("tool");
+        };
+        assert_eq!(name, "wait_for_message");
+        assert_eq!(arguments["recipient_type"], "contact");
+        assert_eq!(arguments["recipient"], "+8801711111111");
+        assert_eq!(arguments["after"], "A1");
+        assert_eq!(arguments["timeout_seconds"], 10);
+        assert_eq!(arguments["include_own"], true);
     }
 
     #[test]
