@@ -22,7 +22,7 @@ As far back as two things allow, whichever is shorter:
 - **How far back it may read**, in the connection's permissions: **The last 7 days**, **The last 30 days**, **The last 3 months**, **The last year** or **Everything Whatomato keeps**. A new connection reads the last 7 days.
 - What Whatomato keeps, which you choose on the WhatsApp page under [**Message history**](#keep-message-history).
 
-Unless you keep message history, Whatomato keeps 7 days of a chat only from when a connection may read it, and a message that arrived before then is never available. Reading starts within about 15 seconds of saving the permission.
+Unless you keep message history, Whatomato keeps 7 days of a chat only from when a connection may read it. With message history on, every chat is kept, and a connection is given that chat when you allow it and enter your password. A passkey saves the permission and does not copy older messages. Reading starts within about 15 seconds of saving the permission.
 
 Each reading tool's answer says how far back the connection can see, in `readable_since`. Reading sends no read receipt and doesn't mark anything as read on your phone.
 
@@ -36,20 +36,20 @@ On the **WhatsApp** page, **Message history** chooses what Whatomato keeps for a
 
 <Screenshot name="whatsapp-history" alt="The Message history section of the WhatsApp page, with the choice of what Whatomato keeps" />
 
-Keeping message history lengthens how long those messages stay, and it also keeps the history your phone sends when WhatsApp links. Each of those messages is sealed only to connections that may already read that chat, so allow reading before you link if you want the older history. Your phone sends it only while linking, so if you turn this on with WhatsApp already linked, new messages are kept from then on and older ones need **Link WhatsApp again**. That unlinks and shows a new QR code; once your phone scans it, the older messages come in over the next minutes, and the page shows how far it has got. I haven't found a limit on how far back a phone sends, but phones seem to stop around three years. A chat no connection can read is not stored.
+Keeping message history lengthens how long messages stay, and it keeps every chat, including the history your phone sends when WhatsApp links. Each message is sealed to you. A connection receives a copy when you allow it to read that chat and enter your password. Your phone sends older messages only while linking, so if you turn this on with WhatsApp already linked, new messages are kept from then on and older ones need **Link WhatsApp again**. That unlinks and shows a new QR code; once your phone scans it, the older messages come in over the next minutes, and the page shows how far it has got. I haven't found a limit on how far back a phone sends, but phones seem to stop around three years. Until you next enter your password, there is no key to seal those chats to, so only chats a connection may already read are kept.
 
 An agent still reads only the chats its permissions allow, and no further back than it may. Choosing to keep less, or turning it off, deletes what falls outside within a few minutes, after you confirm.
 
 ## What's kept
 
-For a chat some connection may already read, Whatomato keeps each message for 7 days, or for as long as you chose under message history:
+Whatomato keeps each message for 7 days, or for as long as you chose under message history. With message history on, that includes chats no connection may read yet.
 
 - which chat, when, and whether you sent it, in the clear;
-- who wrote it and the text, sealed to that connection. A database dump together with `ENCRYPTION_KEY` cannot read them. The connection opens them only while a request presents its access key or access token.
+- who wrote it and the text, sealed to you and to each connection that may already read the chat. A database dump together with `ENCRYPTION_KEY` cannot read them. A connection opens them only while a request presents its access key or access token.
 
-A connection that is later allowed to read a chat, or that signs in again, or whose access key you replace, cannot open messages kept before that. Each connection has its own copy. Pausing one keeps sealing new messages to it, and it can read them again when you resume it. An expired connection gets no new messages. Revoking one deletes its copies.
+Enter your password when you allow a connection to read a chat, when it signs in, or when you replace its access key, and Whatomato copies the messages it may read. A passkey does not: the connection starts without older messages. Each connection has its own copy. Pausing one keeps sealing new messages to it, and it can read them again when you resume it. An expired connection gets no new messages. Revoking one deletes its copies. Resetting your password deletes the copies sealed to you. Connections that already had a message keep theirs.
 
-Pictures and files aren't kept, only their captions and file names, inside that seal. A message that arrives for a chat no connection may read is dropped in memory and never written, even if you keep message history.
+Pictures and files aren't kept, only their captions and file names, inside that seal. Without message history, a message for a chat no connection may read is dropped in memory and never written. With it on, and once you have entered your password so the key exists, that message is kept, sealed to you.
 
 `search_messages` opens messages with that connection's key during the request, newest first, and stops after the latest 3,000. There is no search index the server can read on its own. `searched_all` is false when older kept messages were not opened.
 
@@ -60,7 +60,7 @@ Some messages are never kept, or go early:
 - a message deleted on WhatsApp, for everyone or just for you, is deleted here, and so is a chat you clear;
 - an edit replaces the kept text.
 
-Without message history, when no connection may read a chat any more, what was kept of it is deleted within a few minutes. A paused connection still counts as reading; an expired or revoked one doesn't.
+Without message history, when no connection may read a chat any more, what was kept of it is deleted within a few minutes. With message history on, the chat stays for as long as you chose. A paused connection still counts as reading; an expired or revoked one doesn't.
 
 ## Pictures and files
 

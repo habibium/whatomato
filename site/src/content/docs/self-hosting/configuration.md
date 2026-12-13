@@ -42,7 +42,7 @@ Without `SMTP_URL` the server writes each email, link included, to its log. That
 
 ## The encryption key
 
-`ENCRYPTION_KEY` seals authenticator app keys, WhatsApp device keys, contact names, agent requests waiting for approval, files an agent is sending until they go out, and the instance's push keys. It does not seal kept WhatsApp messages. Those are sealed to each connection that may read them.
+`ENCRYPTION_KEY` seals authenticator app keys, WhatsApp device keys, contact names, agent requests waiting for approval, files an agent is sending until they go out, and the instance's push keys. It does not seal kept WhatsApp messages. Those are sealed to you and to each connection that may read them. Your key is wrapped under a key derived from your password.
 
 Keep it apart from the database and its backups: together they reveal every secret it protects. Replacing or losing it:
 

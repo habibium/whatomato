@@ -49,9 +49,9 @@ Whatomato doesn't download your chat history, and it stores no message you recei
 
 ### With reading on
 
-For a chat some connection may already read, each message is kept for 7 days, or for as long as you chose under message history. Which chat, when, and whether you sent it are in the clear. Who wrote it and the text are sealed to that connection, not with `ENCRYPTION_KEY`, so a dump of the database together with that key cannot read them. A reply or reaction an agent has queued also keeps a copy of that message's sender and text, sealed with `ENCRYPTION_KEY`, with the delivery. A connection opens kept messages only while a request presents its access key or access token. Pictures and files aren't kept, only their captions and file names. View-once messages are never kept. See [Reading chats](/agents/reading-chats/#whats-kept).
+Each kept message stays for 7 days, or for as long as you chose under message history. With message history on, that includes chats no connection may read yet. Which chat, when, and whether you sent it are in the clear. Who wrote it and the text are sealed to you, and to each connection that may already read the chat, not with `ENCRYPTION_KEY`, so a dump of the database together with that key cannot read them. A connection is given a copy when you allow it to read and enter your password. A passkey does not copy older messages. Resetting your password deletes the copies sealed to you; connections that already had a message keep theirs. A reply or reaction an agent has queued also keeps a copy of that message's sender and text, sealed with `ENCRYPTION_KEY`, with the delivery. A connection opens kept messages only while a request presents its access key or access token. Pictures and files aren't kept, only their captions and file names. View-once messages are never kept. See [Reading chats](/agents/reading-chats/#whats-kept).
 
-The history your phone sends when it links is sealed to the connections that may already read those chats as it arrives. It isn't stored as a separate copy.
+The history your phone sends when it links is sealed to you, and to the connections that may already read those chats, as it arrives. It isn't stored as a separate copy.
 
 ## Notifications
 
@@ -64,8 +64,8 @@ For each browser with notifications on: its address at the browser's push servic
 | Unlink WhatsApp, or remove the device on your phone | The device's keys and the copy of your contacts. Scheduled messages, templates and history stay. |
 | Delete a scheduled message | The message. What it sent stays in History. |
 | Delete a template | The template. Messages made from it keep their text. |
-| Turn reading off for a chat | What was kept of that chat, within a few minutes. |
-| Revoke an agent connection | The connection, its key or tokens, and its approval requests. Its sends stay in History and its entries stay in the activity log. |
+| Turn reading off for a chat | Without message history, what was kept of that chat, within a few minutes. With message history on, the chat stays for as long as you chose. |
+| Revoke an agent connection | The connection, its key or tokens, its copies of kept messages, and its approval requests. Its sends stay in History and its entries stay in the activity log. |
 | Turn notifications off in a browser, or sign out of it | That browser's push details. |
 
 There is no way to delete an account from the app yet. Only whoever runs the instance can remove one, by deleting the user's row in the database, which takes everything that belongs to the account with it. Unlink WhatsApp first, so the device is removed from the phone as well.

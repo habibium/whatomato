@@ -16,7 +16,13 @@ The account can't sign in until the address is verified through the emailed link
 
 A session lasts 30 days and extends while you use it.
 
-A few things an account can't do yet: change its email address, change its password while signed in, list its signed-in devices, or delete itself. To change your password, use **Forgot your password?** on the sign-in page.
+A few things an account can't do yet: change its email address, list its signed-in devices, or delete itself.
+
+## Change your password
+
+On **Settings**, under **Password**, enter the current password and a new one. The messages Whatomato keeps stay readable, because the key that opens them is wrapped again under the new password. You stay signed in.
+
+To change it when you can't sign in, use **Forgot your password?** on the sign-in page. A reset is different: it does not know the current password, so messages kept until then can only be read by connections that already had them.
 
 ## Reset your password
 
@@ -113,6 +119,8 @@ Being signed in isn't enough for the things that matter most. These ask for your
 - creating an [agent connection](/agents/connect/), letting an app sign in, changing a connection's permissions and replacing its key.
 
 Once you've added a passkey, each of these also offers **Use a passkey** under the password field, so you can confirm with your fingerprint, face or screen lock instead. A passkey being removed can confirm its own removal. Adding a passkey this way takes one more step: choose **Create passkey** when it asks, and your device then makes the new one.
+
+A passkey can confirm a connection, a change to its permissions, or a new key. It does not copy messages already kept. Enter your password when you want that connection to be given them.
 
 ## Emails about your account
 
