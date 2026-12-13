@@ -386,7 +386,12 @@ fn reading_line(reading: bool, grant: &Grant, history: History) -> String {
     } else {
         ""
     };
-    format!("It may read messages {reach} in {chats}{kept}")
+    let wait = if grant.reads_any() {
+        " It can wait for the next message in a chat with wait_for_message."
+    } else {
+        ""
+    };
+    format!("It may read messages {reach} in {chats}{kept}{wait}")
 }
 
 fn rule_view(

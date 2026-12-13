@@ -1086,3 +1086,67 @@ async fn a_blocked_address_still_gets_real_keys_looked_up_within_a_budget(pool: 
         assert_eq!(looked_up.status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
+
+#[sqlx::test]
+async fn wait_for_message_is_listed_for_a_reader_and_answers(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let owner = user(&app).await;
+    let mut reading = Preset::AskBeforeSending.grant();
+    reading.chats.default.read = true;
+    let (key, _) = connection(&app, owner, &reading).await;
+
+    let names = listed(&app, &key).await;
+    assert!(names.contains(&"wait_for_message".to_owned()), "{names:?}");
+    assert!(INSTRUCTIONS.contains("wait_for_message"));
+    let list = legacy(&app, Some(&key), "tools/list", json!({})).await;
+    let tool = list.body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "wait_for_message")
+        .unwrap();
+    assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(tool["annotations"]["destructiveHint"], false);
+    assert_eq!(tool["annotations"]["openWorldHint"], true);
+    assert!(tool["description"].as_str().unwrap().len() > 80);
+
+    let waited = ok(
+        &app,
+        &key,
+        "wait_for_message",
+        json!({
+            "recipient_type": "contact",
+            "recipient": ADA,
+            "timeout_seconds": 0,
+        }),
+    )
+    .await;
+    assert_eq!(waited["timed_out"], true);
+    assert_eq!(waited["messages"], json!([]));
+    assert!(
+        waited["notice"]
+            .as_str()
+            .unwrap()
+            .contains("No message yet"),
+        "{waited}"
+    );
+
+    let (blind, _) = connection(&app, owner, &Preset::AskBeforeSending.grant()).await;
+    let hidden = listed(&app, &blind).await;
+    assert!(
+        !hidden.iter().any(|name| name == "wait_for_message"),
+        "{hidden:?}"
+    );
+    let refused = tool_error(
+        &app,
+        &blind,
+        "wait_for_message",
+        json!({
+            "recipient_type": "contact",
+            "recipient": ADA,
+            "timeout_seconds": 0,
+        }),
+    )
+    .await;
+    assert!(refused.contains("isn't allowed to read"), "{refused}");
+}

@@ -130,6 +130,8 @@ impl TestApp {
             agent_access,
             agent_reading: agent_access,
             max_linked_accounts,
+            arrivals: crate::whatsapp::arrivals::Arrivals::default(),
+            waits: crate::whatsapp::arrivals::WaitSlots::default(),
         };
         let (router, _) = crate::router();
         let (mcp, _) = crate::mcp::router(state.clone(), 8000);

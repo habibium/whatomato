@@ -1,4 +1,5 @@
 pub mod alerts;
+pub mod arrivals;
 pub mod contacts;
 pub mod inbox;
 pub mod manager;

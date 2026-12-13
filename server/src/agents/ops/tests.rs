@@ -79,6 +79,8 @@ fn state(pool: PgPool) -> AppState {
         agent_access: true,
         agent_reading: true,
         max_linked_accounts: None,
+        arrivals: crate::whatsapp::arrivals::Arrivals::default(),
+        waits: crate::whatsapp::arrivals::WaitSlots::default(),
     }
 }
 
@@ -2595,20 +2597,27 @@ async fn the_selected_chats_bound_what_all_shows(pool: PgPool) {
 }
 
 mod reading {
+    use std::time::{Duration, Instant};
+
+    use tokio::task::JoinHandle;
+
     use super::*;
     use crate::{
         agents::{
             grant::Reach,
             ops::{
                 inbox::{
-                    ListChatsInput, ReadMessagesInput, SearchMessagesInput, list_chats,
-                    read_messages, search_messages,
+                    ListChatsInput, ReadMessagesInput, SearchMessagesInput, WaitForMessageInput,
+                    list_chats, read_messages, search_messages, wait_for_message,
                 },
                 reactions::{ReactInput, react_to_message},
             },
         },
         db::{inbox_messages, message_history},
-        whatsapp::inbox::{Body, Kind, Reaction, open_body, seal_body, terms},
+        whatsapp::{
+            arrivals::{ChatKey, WAITS_PER_ACCOUNT, WAITS_PER_CONNECTION},
+            inbox::{Body, Kind, Reaction, open_body, seal_body, terms},
+        },
     };
 
     const BOB: &str = "8801700000002";
@@ -3352,6 +3361,469 @@ mod reading {
         assert_eq!(waiting.outcome, SendOutcome::WaitingForApproval);
         let approved = review::approve(&state, waiting.approval_id.unwrap(), owner, None).await;
         assert_eq!(tags_of(approved.unwrap().delivery_id.unwrap()).await, [BOB]);
+    }
+    fn wait_input(
+        recipient: &str,
+        after: Option<&str>,
+        timeout: u32,
+        include_own: Option<bool>,
+    ) -> WaitForMessageInput {
+        WaitForMessageInput {
+            recipient_type: if recipient.ends_with("@g.us") {
+                RecipientType::Group
+            } else {
+                RecipientType::Contact
+            },
+            recipient: recipient.to_owned(),
+            after: after.map(str::to_owned),
+            timeout_seconds: Some(timeout),
+            include_own,
+        }
+    }
+
+    fn ids_of(waited: &crate::agents::ops::inbox::WaitedMessages) -> Vec<&str> {
+        waited
+            .messages
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect()
+    }
+
+    async fn account_of(state: &AppState, owner: Uuid) -> Uuid {
+        whatsapp_accounts::id_of_user(&state.pool, owner)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    fn notify(state: &AppState, account_id: Uuid, chat: &str) {
+        state.arrivals.notify(&ChatKey {
+            account_id,
+            chat_type: if chat.ends_with("@g.us") {
+                "group"
+            } else {
+                "contact"
+            }
+            .to_owned(),
+            chat_id: chat.to_owned(),
+        });
+    }
+
+    /// Aborts whatever is still running, including when the test fails
+    struct Held(Vec<JoinHandle<Result<crate::agents::ops::inbox::WaitedMessages, OpError>>>);
+
+    impl Held {
+        async fn stop(mut self) {
+            for handle in self.0.drain(..) {
+                handle.abort();
+                let _ = handle.await;
+            }
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            for handle in &self.0 {
+                handle.abort();
+            }
+        }
+    }
+
+    fn hold(state: &AppState, caller: &Arc<Caller>, n: usize) -> Held {
+        let mut handles = Vec::with_capacity(n);
+        for _ in 0..n {
+            let state = state.clone();
+            let caller = Arc::clone(caller);
+            handles.push(tokio::spawn(async move {
+                wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 30, None)).await
+            }));
+        }
+        Held(handles)
+    }
+
+    #[sqlx::test]
+    async fn returns_messages_already_kept_after_the_cursor(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        save_contact(&state, owner, ADA, "Ada Lovelace").await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 30, "Hello").await;
+        keep(&state, owner, ADA, "ME2", 20, "Hi Ada").await;
+        keep(&state, owner, ADA, "A3", 10, "Can we meet at 5?").await;
+
+        let started = Instant::now();
+        let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 30, None))
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "waited for a kept message"
+        );
+        assert!(!waited.timed_out);
+        assert!(waited.notice.is_none());
+        assert_eq!(ids_of(&waited), ["A3"]);
+        assert_eq!(waited.after.as_deref(), Some("A3"));
+        assert!(!waited.has_more);
+        assert_eq!(waited.chat_name.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(
+            waited.messages[0].text.as_deref(),
+            Some("Can we meet at 5?")
+        );
+        assert!(!waited.messages[0].from_me);
+
+        let both = wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 0, Some(true)))
+            .await
+            .unwrap();
+        assert_eq!(ids_of(&both), ["ME2", "A3"]);
+        assert!(both.messages[0].from_me && both.messages[0].sender.is_none());
+
+        let gone = wait_for_message(&state, &caller, wait_input(ADA, Some("NOPE"), 0, None)).await;
+        assert!(matches!(gone, Err(OpError::NotFound(_))), "{gone:?}");
+        assert_eq!(
+            last_activity(&state, &caller).await,
+            (
+                "wait_for_message".to_owned(),
+                Outcome::Failed,
+                Some("not_found".to_owned())
+            )
+        );
+    }
+
+    #[sqlx::test]
+    async fn times_out_when_nothing_arrives_and_says_to_call_again(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+
+        let started = Instant::now();
+        let waited = wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 1, None))
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(800), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+        assert!(waited.timed_out && waited.messages.is_empty());
+        assert_eq!(waited.after.as_deref(), Some("A1"));
+        assert!(!waited.has_more);
+        let notice = waited.notice.unwrap();
+        assert!(notice.contains("No message yet"), "{notice}");
+        assert!(notice.contains("wait_for_message"), "{notice}");
+        assert_eq!(
+            last_activity(&state, &caller).await,
+            ("wait_for_message".to_owned(), Outcome::Allowed, None)
+        );
+
+        let too_long = wait_for_message(&state, &caller, wait_input(ADA, None, 51, None)).await;
+        assert!(
+            matches!(too_long, Err(OpError::Invalid(ref problems)) if problems.iter().any(|p| p.contains("50"))),
+            "{too_long:?}"
+        );
+    }
+
+    #[sqlx::test]
+    async fn wakes_when_a_message_is_captured_and_skips_the_owners(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = Arc::new(connect(&state, owner, &reader()).await);
+        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        let account_id = account_of(&state, owner).await;
+        let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller_for_wait,
+                wait_input(ADA, Some("A1"), 10, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        keep(&state, owner, ADA, "ME2", 0, "On my way").await;
+        notify(&state, account_id, ADA);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the owner's own message ended the wait"
+        );
+
+        keep(&state, owner, ADA, "A3", 0, "See you then").await;
+        notify(&state, account_id, ADA);
+        let waited = tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(!waited.timed_out);
+        assert_eq!(ids_of(&waited), ["A3"]);
+        assert_eq!(waited.after.as_deref(), Some("A3"));
+    }
+
+    #[sqlx::test]
+    async fn a_message_saved_without_a_notice_is_still_returned(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        let state_for_wait = state.clone();
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller,
+                wait_input(ADA, Some("A1"), 1, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        keep(&state, owner, ADA, "A2", 0, "Still here").await;
+        let waited = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(ids_of(&waited), ["A2"]);
+    }
+
+    #[sqlx::test]
+    async fn refuses_the_same_way_as_reading_and_when_the_grant_changes(pool: PgPool) {
+        let mut state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &reader()).await;
+        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        let account_id = account_of(&state, owner).await;
+
+        assert_eq!(
+            code(wait_for_message(&state, &caller, wait_input(BOB, None, 0, None)).await),
+            "reading_off"
+        );
+        assert_eq!(
+            code(wait_for_message(&state, &caller, wait_input(STRANGER, None, 0, None)).await),
+            "out_of_scope"
+        );
+        assert_eq!(
+            last_activity(&state, &caller).await,
+            (
+                "wait_for_message".to_owned(),
+                Outcome::Denied,
+                Some("out_of_scope".to_owned())
+            )
+        );
+
+        agent_connections::pause(&state.pool, caller.connection().id, owner)
+            .await
+            .unwrap();
+        assert_eq!(
+            code(wait_for_message(&state, &caller, wait_input(ADA, None, 0, None)).await),
+            "paused"
+        );
+        agent_connections::resume(&state.pool, caller.connection().id, owner)
+            .await
+            .unwrap();
+
+        sqlx::query!(
+            "UPDATE agent_connections SET expires_at = now() - interval '1 minute' WHERE id = $1",
+            caller.connection().id
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            code(wait_for_message(&state, &caller, wait_input(ADA, None, 0, None)).await),
+            "expired"
+        );
+        sqlx::query!(
+            "UPDATE agent_connections SET expires_at = NULL WHERE id = $1",
+            caller.connection().id
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        sqlx::query!(
+            r#"UPDATE agent_connections SET "grant" = $2 WHERE id = $1"#,
+            caller.connection().id,
+            json!({ "version": 1, "everything": true }),
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            code(wait_for_message(&state, &caller, wait_input(ADA, None, 0, None)).await),
+            "grant_unreadable"
+        );
+        agent_connections::set_grant(&state.pool, caller.connection().id, owner, &reader())
+            .await
+            .unwrap();
+
+        let caller = Arc::new(connect(&state, owner, &reader()).await);
+        let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller_for_wait,
+                wait_input(ADA, Some("A1"), 5, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut quiet = reader();
+        for rule in &mut quiet.chats.rules {
+            rule.read = false;
+        }
+        agent_connections::set_grant(&state.pool, caller.connection().id, owner, &quiet)
+            .await
+            .unwrap();
+        notify(&state, account_id, ADA);
+        let refused = tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(code(refused), "reading_off");
+
+        agent_connections::set_grant(&state.pool, caller.connection().id, owner, &reader())
+            .await
+            .unwrap();
+        let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller_for_wait,
+                wait_input(ADA, Some("A1"), 1, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        agent_connections::pause(&state.pool, caller.connection().id, owner)
+            .await
+            .unwrap();
+        let refused = tokio::time::timeout(Duration::from_secs(3), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(code(refused), "paused");
+        agent_connections::resume(&state.pool, caller.connection().id, owner)
+            .await
+            .unwrap();
+
+        let state_for_wait = state.clone();
+        let caller_for_wait = Arc::clone(&caller);
+        let waiting = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &caller_for_wait,
+                wait_input(ADA, Some("A1"), 5, None),
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        agent_connections::delete(&state.pool, caller.connection().id, owner, false)
+            .await
+            .unwrap();
+        notify(&state, account_id, ADA);
+        let refused = tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(code(refused), "revoked");
+
+        state.agent_reading = false;
+        let caller = connect(&state, owner, &reader()).await;
+        assert_eq!(
+            code(wait_for_message(&state, &caller, wait_input(ADA, None, 0, None)).await),
+            "reading_unavailable"
+        );
+    }
+
+    #[sqlx::test]
+    async fn caps_concurrent_waits_per_connection_and_per_account(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        keep(&state, owner, ADA, "A1", 10, "Hello").await;
+        let caller = Arc::new(connect(&state, owner, &reader()).await);
+        let mut held = hold(
+            &state,
+            &caller,
+            usize::try_from(WAITS_PER_CONNECTION).unwrap() + 1,
+        );
+        let started = Instant::now();
+        let failed = loop {
+            if let Some(index) = held.0.iter().position(JoinHandle::is_finished) {
+                break held.0.swap_remove(index).await.unwrap();
+            }
+            assert!(
+                started.elapsed() <= Duration::from_secs(5),
+                "the extra wait didn't stop"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let Err(OpError::TooManyWaits(message)) = failed else {
+            panic!("{failed:?}");
+        };
+        assert!(message.contains("connection"), "{message}");
+        assert!(
+            message.contains(&WAITS_PER_CONNECTION.to_string()),
+            "{message}"
+        );
+        assert_eq!(held.0.len(), usize::try_from(WAITS_PER_CONNECTION).unwrap());
+        held.stop().await;
+
+        let again = {
+            let state = state.clone();
+            let caller = Arc::clone(&caller);
+            tokio::spawn(async move {
+                wait_for_message(&state, &caller, wait_input(ADA, Some("A1"), 30, None)).await
+            })
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!again.is_finished(), "a cancelled wait still held its slot");
+        again.abort();
+        let _ = again.await;
+
+        let mut others = Vec::new();
+        for _ in 0..2 {
+            let caller = Arc::new(connect(&state, owner, &reader()).await);
+            others.push(hold(
+                &state,
+                &caller,
+                usize::try_from(WAITS_PER_CONNECTION).unwrap(),
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let third = Arc::new(connect(&state, owner, &reader()).await);
+        let state_for_wait = state.clone();
+        let extra = tokio::spawn(async move {
+            wait_for_message(
+                &state_for_wait,
+                &third,
+                wait_input(ADA, Some("A1"), 30, None),
+            )
+            .await
+        });
+        let started = Instant::now();
+        let failed = loop {
+            if extra.is_finished() {
+                break extra.await.unwrap();
+            }
+            if started.elapsed() > Duration::from_secs(5) {
+                extra.abort();
+                let _ = extra.await;
+                panic!("the account's extra wait didn't stop");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let Err(OpError::TooManyWaits(message)) = failed else {
+            panic!("{failed:?}");
+        };
+        assert!(message.contains("WhatsApp account"), "{message}");
+        assert!(
+            message.contains(&WAITS_PER_ACCOUNT.to_string()),
+            "{message}"
+        );
+        for held in others {
+            held.stop().await;
+        }
     }
 }
 

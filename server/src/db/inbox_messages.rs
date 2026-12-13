@@ -387,3 +387,44 @@ pub async fn find(
     .fetch_optional(db)
     .await
 }
+
+/// Messages strictly newer than `after`, oldest first. `include_own` keeps the owner's messages;
+/// otherwise only other people's are returned.
+pub async fn following(
+    db: impl PgExecutor<'_>,
+    scope: Scope<'_>,
+    after: Option<(DateTime<Utc>, &str)>,
+    include_own: bool,
+    limit: i64,
+) -> sqlx::Result<Vec<Kept>> {
+    let (chat_type, chat_id) = scope.chat.unzip();
+    let (after_at, after_id) = after.unzip();
+    sqlx::query_as!(
+        Kept,
+        "SELECT m.account_id, m.chat_type, m.chat_id, m.message_id, m.from_me, m.sent_at, m.body
+         FROM inbox_messages m
+         JOIN whatsapp_accounts a ON a.id = m.account_id
+         WHERE a.user_id = $1
+           AND ($2::text IS NULL OR (m.chat_type = $2 AND m.chat_id = $3))
+           AND ($4::timestamptz IS NULL OR m.sent_at >= $4)
+           AND (
+             $5::timestamptz IS NULL
+             OR m.sent_at > $5
+             OR (m.sent_at = $5 AND m.message_id > $6)
+           )
+           AND ($7::boolean OR NOT m.from_me)
+           AND (m.expires_at IS NULL OR m.expires_at > now())
+         ORDER BY m.sent_at ASC, m.message_id ASC
+         LIMIT $8",
+        scope.user_id,
+        chat_type,
+        chat_id,
+        scope.since,
+        after_at,
+        after_id,
+        include_own,
+        limit,
+    )
+    .fetch_all(db)
+    .await
+}

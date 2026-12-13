@@ -20,7 +20,12 @@ use server::{
     push::Push,
     scheduler::Scheduler,
     state::AppState,
-    whatsapp::{inbox::Inbox, manager::WhatsApp, supervisor::Context},
+    whatsapp::{
+        arrivals::{Arrivals, WaitSlots},
+        inbox::Inbox,
+        manager::WhatsApp,
+        supervisor::Context,
+    },
 };
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
@@ -63,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
         mailer.clone(),
         Arc::clone(&app_url),
     );
-    let whatsapp = WhatsApp::new(with_inbox(context, agent_reading, &pool, &cipher).await?);
+    let (whatsapp, arrivals) = open_whatsapp(context, agent_reading, &pool, &cipher).await?;
     whatsapp.boot().await?;
     whatsapp.refresh_version_daily();
     let scheduler = Scheduler::spawn(
@@ -88,6 +93,8 @@ async fn main() -> anyhow::Result<()> {
         agent_access: config.agent_access,
         agent_reading,
         max_linked_accounts: config.max_linked_accounts,
+        arrivals,
+        waits: WaitSlots::default(),
     };
 
     let (router, api) = server::router();
@@ -231,17 +238,30 @@ async fn shutdown_signal() {
     tracing::info!("shutting down, letting in-flight requests finish");
 }
 
+async fn open_whatsapp(
+    context: Context,
+    reading: bool,
+    pool: &sqlx::PgPool,
+    cipher: &Cipher,
+) -> anyhow::Result<(WhatsApp, Arrivals)> {
+    let arrivals = Arrivals::default();
+    let whatsapp =
+        WhatsApp::new(with_inbox(context, reading, pool, cipher, arrivals.clone()).await?);
+    Ok((whatsapp, arrivals))
+}
+
 /// With reading on, the context that keeps the messages of the chats agents may read
 async fn with_inbox(
     context: Context,
     reading: bool,
     pool: &sqlx::PgPool,
     cipher: &Cipher,
+    arrivals: Arrivals,
 ) -> anyhow::Result<Context> {
     if !reading {
         return Ok(context);
     }
-    let inbox = Inbox::start(pool.clone(), cipher.clone());
+    let inbox = Inbox::start(pool.clone(), cipher.clone(), arrivals);
     // Before any account connects, so its first messages aren't dropped as unreadable
     inbox.readers().reload(pool).await?;
     Ok(context.with_inbox(inbox))

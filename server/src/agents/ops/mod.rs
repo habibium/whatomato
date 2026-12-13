@@ -252,6 +252,9 @@ pub enum OpError {
     /// Called too often; says how long to wait
     #[error("{0}")]
     TooOften(&'static str),
+    /// Too many waits for a message are already open
+    #[error("{0}")]
+    TooManyWaits(String),
     /// A schedule that would send more often than an agent may schedule
     #[error("{0}")]
     TooFrequent(&'static str),
@@ -273,6 +276,7 @@ impl OpError {
             Self::NotFound(_) => "not_found",
             Self::WhatsAppNotReady(_) => "whatsapp_not_ready",
             Self::TooOften(_) => "too_often",
+            Self::TooManyWaits(_) => "too_many_waits",
             Self::TooFrequent(_) => "too_frequent",
             Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
@@ -355,7 +359,10 @@ impl Trace {
             Ok(_) if self.asked => (Outcome::Asked, None),
             Ok(_) => (Outcome::Allowed, None),
             Err(
-                error @ (OpError::Refused { .. } | OpError::TooOften(_) | OpError::TooFrequent(_)),
+                error @ (OpError::Refused { .. }
+                | OpError::TooOften(_)
+                | OpError::TooManyWaits(_)
+                | OpError::TooFrequent(_)),
             ) => (Outcome::Denied, Some(error.code())),
             Err(error) => (Outcome::Failed, Some(error.code())),
         };
@@ -585,6 +592,31 @@ fn link(app_url: &Url, path: &str) -> String {
 
 fn approval_url(app_url: &Url, id: Uuid) -> String {
     link(app_url, &format!("agents?approval={id}"))
+}
+
+/// The grant as stored now. A pause, expiry, revoke or unreadable grant since the call began
+/// refuses the same way a new call would. The row is not locked and the connection is not held.
+///
+/// # Errors
+/// [`OpError::Refused`] when the connection was paused, expired or revoked, or its grant no longer
+/// parses.
+pub(super) async fn current_grant(state: &AppState, caller: &Caller) -> Result<Grant, OpError> {
+    let Some(current) = agent_connections::peek(&state.pool, caller.id()).await? else {
+        return Err(OpError::Refused {
+            code: "revoked",
+            message: "This connection was revoked, so it can't do anything. The owner can create \
+                      a new connection."
+                .to_owned(),
+            url: caller.settings_url.clone(),
+        });
+    };
+    if let Some(stopped) = stopped(&caller.settings_url, current.paused, current.expired) {
+        return Err(stopped);
+    }
+    Grant::parse(&current.grant).map_err(|error| {
+        tracing::warn!(connection_id = %caller.id(), "an agent grant didn't parse: {error}");
+        unreadable_grant(&caller.settings_url)
+    })
 }
 
 /// Takes the connection's lock until `db`'s transaction ends, so that calls at the same moment

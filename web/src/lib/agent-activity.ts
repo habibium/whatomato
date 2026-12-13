@@ -128,6 +128,7 @@ const TOOL_PHRASES: Record<string, string> = {
   list_templates: 'Read templates',
   list_chats: 'Listed chats with recent messages',
   read_messages: 'Read a chat',
+  wait_for_message: 'Waited for a message',
   search_messages: 'Searched messages',
   get_attachment: 'Opened a picture or file',
 }
@@ -144,6 +145,7 @@ const TRIED: Record<string, string> = {
   list_scheduled_messages: 'Tried to look at scheduled messages',
   list_chats: 'Tried to list chats',
   read_messages: 'Tried to read a chat',
+  wait_for_message: 'Tried to wait for a message',
   search_messages: 'Tried to search messages',
   get_attachment: 'Tried to open a picture or file',
 }

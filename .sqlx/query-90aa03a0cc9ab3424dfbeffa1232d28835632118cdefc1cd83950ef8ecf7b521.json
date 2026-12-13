@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT \"grant\", paused_at IS NOT NULL AS \"paused!\",\n               coalesce(expires_at <= now(), false) AS \"expired!\"\n           FROM agent_connections WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "grant",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "agent_connections",
+            "name": "grant"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "paused!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "expired!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "90aa03a0cc9ab3424dfbeffa1232d28835632118cdefc1cd83950ef8ecf7b521"
+}

@@ -90,6 +90,19 @@ pub async fn lock(db: impl PgExecutor<'_>, id: Uuid) -> sqlx::Result<Option<Lock
     .await
 }
 
+/// [`lock`] without the row lock, so a wait can re-check and then let the connection go
+pub async fn peek(db: impl PgExecutor<'_>, id: Uuid) -> sqlx::Result<Option<Locked>> {
+    sqlx::query_as!(
+        Locked,
+        r#"SELECT "grant", paused_at IS NOT NULL AS "paused!",
+               coalesce(expires_at <= now(), false) AS "expired!"
+           FROM agent_connections WHERE id = $1"#,
+        id
+    )
+    .fetch_optional(db)
+    .await
+}
+
 /// [`lock`] without waiting: `None` also while another transaction holds it
 pub async fn try_lock(db: impl PgExecutor<'_>, id: Uuid) -> sqlx::Result<Option<Locked>> {
     sqlx::query_as!(

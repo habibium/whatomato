@@ -4,8 +4,17 @@ use sqlx::PgPool;
 use url::Url;
 
 use crate::{
-    agents::events::Events, auth::pwned::PwnedPasswords, crypto::Cipher, email::Mailer,
-    oauth::client::Clients, push::Push, rate_limit::RateLimits, whatsapp::manager::WhatsApp,
+    agents::events::Events,
+    auth::pwned::PwnedPasswords,
+    crypto::Cipher,
+    email::Mailer,
+    oauth::client::Clients,
+    push::Push,
+    rate_limit::RateLimits,
+    whatsapp::{
+        arrivals::{Arrivals, WaitSlots},
+        manager::WhatsApp,
+    },
 };
 
 #[derive(Clone)]
@@ -29,6 +38,10 @@ pub struct AppState {
     pub agent_reading: bool,
     /// `MAX_LINKED_ACCOUNTS`: how many WhatsApp accounts may be linked at once
     pub max_linked_accounts: Option<NonZeroU32>,
+    /// Wakes a `wait_for_message` when a chat keeps a new message
+    pub arrivals: Arrivals,
+    /// How many of those waits are open
+    pub waits: WaitSlots,
 }
 
 impl AppState {

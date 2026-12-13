@@ -21,7 +21,10 @@ use whatsapp_rust::{
     wacore::types::events::InboundMessage,
 };
 
-use super::media::MediaRef;
+use super::{
+    arrivals::{Arrivals, ChatKey},
+    media::MediaRef,
+};
 use crate::{
     agents::Grant,
     crypto::Cipher,
@@ -341,7 +344,7 @@ impl Inbox {
     /// Starts the writer, the history import, and the task that keeps the permissions current and
     /// the window short
     #[must_use]
-    pub fn start(pool: PgPool, cipher: Cipher) -> Self {
+    pub fn start(pool: PgPool, cipher: Cipher, arrivals: Arrivals) -> Self {
         let readers = Readers::default();
         let (changes, incoming) = mpsc::unbounded_channel();
         let imports = Arc::new(Notify::new());
@@ -349,6 +352,7 @@ impl Inbox {
             pool.clone(),
             cipher.clone(),
             readers.clone(),
+            arrivals.clone(),
             incoming,
         ));
         tokio::spawn(keep(pool.clone(), readers.clone()));
@@ -357,6 +361,7 @@ impl Inbox {
             cipher.clone(),
             readers.clone(),
             Arc::clone(&imports),
+            arrivals,
         ));
         tokio::spawn(history::index(pool.clone(), cipher.clone()));
         Self {
@@ -558,10 +563,11 @@ async fn write(
     pool: PgPool,
     cipher: Cipher,
     readers: Readers,
+    arrivals: Arrivals,
     mut incoming: mpsc::UnboundedReceiver<(Uuid, Change)>,
 ) {
     while let Some((account_id, change)) = incoming.recv().await {
-        if let Err(error) = apply(&pool, &cipher, &readers, account_id, change).await {
+        if let Err(error) = apply(&pool, &cipher, &readers, &arrivals, account_id, change).await {
             tracing::warn!(%account_id, "couldn't keep a WhatsApp message: {error:#}");
         }
     }
@@ -579,53 +585,74 @@ async fn kept(
         .filter(|(recipient_type, id)| readers.keeps(account_id, *recipient_type, id)))
 }
 
+async fn keep_arrived(
+    pool: &PgPool,
+    cipher: &Cipher,
+    readers: &Readers,
+    arrivals: &Arrivals,
+    account_id: Uuid,
+    change: Change,
+) -> anyhow::Result<()> {
+    let Change::Arrived {
+        chat,
+        message_id,
+        from_me,
+        sent_at,
+        expires_at,
+        mut body,
+    } = change
+    else {
+        return Ok(());
+    };
+    let Some((recipient_type, id)) = kept(pool, readers, account_id, chat).await? else {
+        return Ok(());
+    };
+    if body.sender_number.is_none() && !from_me {
+        body.sender_number =
+            sender_number(pool, account_id, (recipient_type, &id), &body.sender_jid).await?;
+    }
+    let sealed = seal_body(
+        cipher,
+        account_id,
+        (recipient_type, &id),
+        &message_id,
+        &body,
+    )?;
+    let terms = terms::of_body(cipher, account_id, &body);
+    inbox_messages::save(
+        pool,
+        inbox_messages::NewMessage {
+            account_id,
+            chat_type: recipient_type.as_str(),
+            chat_id: &id,
+            message_id: &message_id,
+            from_me,
+            sent_at,
+            expires_at,
+            body: &sealed,
+            terms: &terms,
+        },
+    )
+    .await?;
+    arrivals.notify(&ChatKey {
+        account_id,
+        chat_type: recipient_type.as_str().to_owned(),
+        chat_id: id,
+    });
+    Ok(())
+}
+
 pub(super) async fn apply(
     pool: &PgPool,
     cipher: &Cipher,
     readers: &Readers,
+    arrivals: &Arrivals,
     account_id: Uuid,
     change: Change,
 ) -> anyhow::Result<()> {
     match change {
-        Change::Arrived {
-            chat,
-            message_id,
-            from_me,
-            sent_at,
-            expires_at,
-            mut body,
-        } => {
-            let Some((recipient_type, id)) = kept(pool, readers, account_id, chat).await? else {
-                return Ok(());
-            };
-            if body.sender_number.is_none() && !from_me {
-                body.sender_number =
-                    sender_number(pool, account_id, (recipient_type, &id), &body.sender_jid)
-                        .await?;
-            }
-            let sealed = seal_body(
-                cipher,
-                account_id,
-                (recipient_type, &id),
-                &message_id,
-                &body,
-            )?;
-            let terms = terms::of_body(cipher, account_id, &body);
-            inbox_messages::save(
-                pool,
-                inbox_messages::NewMessage {
-                    account_id,
-                    chat_type: recipient_type.as_str(),
-                    chat_id: &id,
-                    message_id: &message_id,
-                    from_me,
-                    sent_at,
-                    expires_at,
-                    body: &sealed,
-                    terms: &terms,
-                },
-            )
-            .await?;
+        change @ Change::Arrived { .. } => {
+            keep_arrived(pool, cipher, readers, arrivals, account_id, change).await?;
         }
         Change::Edited {
             chat,

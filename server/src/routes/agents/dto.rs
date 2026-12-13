@@ -554,6 +554,10 @@ fn reason_text(code: &str) -> Option<&'static str> {
         "not_found" => "What it asked for wasn't found.",
         "whatsapp_not_ready" => "WhatsApp wasn't ready to send.",
         "too_often" => "It searched chats more often than it may, so it was asked to wait.",
+        "too_many_waits" => "Too many waits for a message were already open.",
+        "reading_off" => "It isn't allowed to read messages there.",
+        "reading_unavailable" => "Reading messages is turned off on this server.",
+        "revoked" => "The connection was revoked.",
         "internal" => "Something went wrong on the server.",
         _ => return None,
     })

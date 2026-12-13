@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use chrono::{TimeDelta, Utc};
 use sqlx::PgPool;
@@ -29,7 +29,10 @@ use crate::{
         inbox_messages, message_history, whatsapp_accounts, whatsapp_contacts,
     },
     scheduler::RecipientType,
-    whatsapp::contacts::{Names, seal_names},
+    whatsapp::{
+        arrivals::{Arrivals, ChatKey},
+        contacts::{Names, seal_names},
+    },
 };
 
 const ADA: &str = "8801700000001";
@@ -296,9 +299,16 @@ async fn keeps_edits_and_removes_what_arrives(pool: PgPool) {
     let readers = readers(account_id, vec![reading(&[ADA])]);
     let ada = || Chat::Number(ADA.to_owned());
     let run = async |change| {
-        apply(&pool, &cipher, &readers, account_id, change)
-            .await
-            .unwrap();
+        apply(
+            &pool,
+            &cipher,
+            &readers,
+            &Arrivals::default(),
+            account_id,
+            change,
+        )
+        .await
+        .unwrap();
     };
 
     run(arrived(ada(), "A1", "Hello")).await;
@@ -348,6 +358,7 @@ async fn a_chat_known_only_by_its_lid_is_found_in_the_address_book(pool: PgPool)
         &pool,
         &cipher,
         &readers,
+        &Arrivals::default(),
         account_id,
         arrived(lid(), "A1", "Hello"),
     )
@@ -369,6 +380,7 @@ async fn a_chat_known_only_by_its_lid_is_found_in_the_address_book(pool: PgPool)
         &pool,
         &cipher,
         &readers,
+        &Arrivals::default(),
         account_id,
         arrived(lid(), "A1", "Hello"),
     )
@@ -389,6 +401,7 @@ async fn the_sweep_drops_old_messages_and_chats_nobody_reads(pool: PgPool) {
             &pool,
             &cipher,
             &both,
+            &Arrivals::default(),
             account_id,
             arrived(chat, id, "Hello"),
         )
@@ -436,6 +449,7 @@ async fn an_owner_keeping_history_keeps_every_chat_for_as_long_as_chosen(pool: P
             &pool,
             &cipher,
             &readers,
+            &Arrivals::default(),
             account_id,
             arrived(Chat::Number(BOB.to_owned()), id, "Hello"),
         )
@@ -503,9 +517,16 @@ async fn an_edit_gives_the_message_new_terms(pool: PgPool) {
     let (user_id, account_id) = account(&pool).await;
     let readers = readers(account_id, vec![reading(&[ADA])]);
     let run = async |change| {
-        apply(&pool, &cipher, &readers, account_id, change)
-            .await
-            .unwrap();
+        apply(
+            &pool,
+            &cipher,
+            &readers,
+            &Arrivals::default(),
+            account_id,
+            change,
+        )
+        .await
+        .unwrap();
     };
     let ada = || Chat::Number(ADA.to_owned());
     run(arrived(ada(), "A1", "Meet at noon")).await;
@@ -648,9 +669,16 @@ async fn a_sender_without_a_number_gets_one_from_the_chat_or_the_address_book(po
         open_body(&cipher, &kept).unwrap().sender_number
     };
     let run = async |change| {
-        apply(&pool, &cipher, &readers, account_id, change)
-            .await
-            .unwrap();
+        apply(
+            &pool,
+            &cipher,
+            &readers,
+            &Arrivals::default(),
+            account_id,
+            change,
+        )
+        .await
+        .unwrap();
     };
 
     run(unnumbered(Chat::Number(ADA.to_owned()), "A1")).await;
@@ -702,9 +730,16 @@ async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
     let readers = readers(account_id, vec![reading(&[ADA])]);
     let ada = || Chat::Number(ADA.to_owned());
     let run = async |change| {
-        apply(&pool, &cipher, &readers, account_id, change)
-            .await
-            .unwrap();
+        apply(
+            &pool,
+            &cipher,
+            &readers,
+            &Arrivals::default(),
+            account_id,
+            change,
+        )
+        .await
+        .unwrap();
     };
     let react = |message_id: &str, reaction| Change::Reacted {
         chat: ada(),
@@ -727,4 +762,51 @@ async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
     assert_eq!(body.reactions.len(), 1);
     // In a chat with one person, whoever reacted isn't the owner is that person
     assert_eq!(body.reactions[0].sender_number.as_deref(), Some(ADA));
+}
+
+#[sqlx::test]
+async fn keeping_a_message_wakes_a_waiter_and_an_edit_does_not(pool: PgPool) {
+    let cipher = Cipher::new(&[0; 32]);
+    let (_user_id, account_id) = account(&pool).await;
+    let readers = readers(account_id, vec![reading(&[ADA])]);
+    let arrivals = Arrivals::default();
+    let key = ChatKey {
+        account_id,
+        chat_type: "contact".to_owned(),
+        chat_id: ADA.to_owned(),
+    };
+    let mut waiting = arrivals.subscribe(key.clone());
+    apply(
+        &pool,
+        &cipher,
+        &readers,
+        &arrivals,
+        account_id,
+        arrived(Chat::Number(ADA.to_owned()), "A1", "Hello"),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), waiting.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut waiting = arrivals.subscribe(key);
+    apply(
+        &pool,
+        &cipher,
+        &readers,
+        &arrivals,
+        account_id,
+        Change::Edited {
+            chat: Chat::Number(ADA.to_owned()),
+            message_id: "A1".to_owned(),
+            text: Some("Hello there".to_owned()),
+            mentions: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let idle = tokio::time::timeout(Duration::from_millis(100), waiting.recv()).await;
+    assert!(idle.is_err(), "an edit woke a waiter");
 }

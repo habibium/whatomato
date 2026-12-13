@@ -12,7 +12,10 @@ use super::{Admission, context, import_chunk};
 use crate::{
     crypto::Cipher,
     db::{history_chunks, inbox_messages, message_history, whatsapp_accounts},
-    whatsapp::inbox::{History, Readers, open_body, terms},
+    whatsapp::{
+        arrivals::Arrivals,
+        inbox::{History, Readers, open_body, terms},
+    },
 };
 
 const ADA: &str = "8801700000001";
@@ -239,7 +242,9 @@ async fn imports_a_held_chunk_once_and_counts_it(pool: PgPool) {
 
     hold(&pool, &cipher, account_id, "H1").await;
     let chunk = history_chunks::oldest(&pool).await.unwrap().unwrap();
-    import_chunk(&pool, &cipher, &readers, chunk).await.unwrap();
+    import_chunk(&pool, &cipher, &readers, &Arrivals::default(), chunk)
+        .await
+        .unwrap();
 
     assert!(history_chunks::oldest(&pool).await.unwrap().is_none());
     let import = whatsapp_accounts::history_import(&pool, user_id)
@@ -275,7 +280,9 @@ async fn imports_a_held_chunk_once_and_counts_it(pool: PgPool) {
     // The phone sending the same chunk again adds nothing
     hold(&pool, &cipher, account_id, "H2").await;
     let again = history_chunks::oldest(&pool).await.unwrap().unwrap();
-    import_chunk(&pool, &cipher, &readers, again).await.unwrap();
+    import_chunk(&pool, &cipher, &readers, &Arrivals::default(), again)
+        .await
+        .unwrap();
     let import = whatsapp_accounts::history_import(&pool, user_id)
         .await
         .unwrap()
@@ -291,7 +298,9 @@ async fn a_chunk_held_after_history_was_turned_off_is_dropped_unread(pool: PgPoo
 
     hold(&pool, &cipher, account_id, "H1").await;
     let chunk = history_chunks::oldest(&pool).await.unwrap().unwrap();
-    import_chunk(&pool, &cipher, &readers, chunk).await.unwrap();
+    import_chunk(&pool, &cipher, &readers, &Arrivals::default(), chunk)
+        .await
+        .unwrap();
 
     assert!(history_chunks::oldest(&pool).await.unwrap().is_none());
     let everywhere = inbox_messages::Scope {
