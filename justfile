@@ -110,6 +110,8 @@ release version:
     cargo update --workspace --offline
     just gen-api
     git cliff --tag "v{{version}}" -o CHANGELOG.md
+    # the template leaves blank lines at the end
+    printf '%s\n' "$(cat CHANGELOG.md)" > CHANGELOG.md
     git add Cargo.toml Cargo.lock openapi.json web/src/api/schema.d.ts CHANGELOG.md
     git commit -m "chore: release v{{version}}"
     git tag -a "v{{version}}" -m "v{{version}}"
