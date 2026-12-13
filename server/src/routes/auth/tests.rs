@@ -602,6 +602,27 @@ async fn reset_password_replaces_the_password_and_ends_every_session(pool: PgPoo
 }
 
 #[sqlx::test]
+async fn wrong_current_passwords_are_limited_per_user(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (_, cookie) = app.signed_in("ada@example.com").await;
+    let change = |current: &'static str| {
+        app.post(
+            "/change-password",
+            json!({ "current_password": current, "password": "new battery staple" }),
+            Some(&cookie),
+        )
+    };
+
+    for _ in 0..10 {
+        assert_eq!(
+            change("not it").await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(change(PASSWORD).await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test]
 async fn changing_the_password_rewraps_the_owner_key(pool: PgPool) {
     let app = TestApp::new(pool);
     let (user_id, cookie) = app.signed_in("ada@example.com").await;

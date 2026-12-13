@@ -69,7 +69,7 @@ pub async fn signup(
     })?;
     let link = create_link(&mut *tx, &state.app_url, user.id, Purpose::VerifyEmail).await?;
     tx.commit().await?;
-    crate::owner_key::ensure(&state.pool, user.id, &password).await?;
+    ensure_owner_key(&state, user.id, &password).await;
 
     state
         .mailer
@@ -130,7 +130,7 @@ pub async fn signin(
     };
     let jar = started.ok_or(AppError::InvalidCredentials)?;
     tx.commit().await?;
-    crate::owner_key::ensure(&state.pool, user_id, &password).await?;
+    ensure_owner_key(&state, user_id, &password).await;
 
     Ok((jar, Json(response)))
 }
@@ -280,6 +280,8 @@ pub async fn change_password(
     session: Session,
     ValidatedJson(payload): ValidatedJson<PasswordChange>,
 ) -> Result<Json<UserResponse>, AppError> {
+    // A stolen session cookie must not become an unlimited password oracle
+    state.rate_limits.reauth(session.user.id)?;
     state
         .pwned_passwords
         .reject_breached("password", &payload.password)
@@ -294,14 +296,17 @@ pub async fn change_password(
     let password_hash = password::hash(payload.password.clone()).await?;
     let mut tx = state.pool.begin().await?;
     let user = db::users::set_password(&mut *tx, session.user.id, &password_hash).await?;
-    tx.commit().await?;
-    crate::owner_key::rewrap(
-        &state.pool,
+    let rewrapped = crate::owner_key::rewrap(
+        &mut tx,
         user.id,
         &payload.current_password,
         &payload.password,
     )
     .await?;
+    tx.commit().await?;
+    if !rewrapped {
+        ensure_owner_key(&state, user.id, &payload.password).await;
+    }
     let alert = templates::security_alert(SecurityEvent::PasswordChanged, &state.app_url)?;
     state.mailer.send_in_background(user.email.clone(), alert);
     Ok(Json(user.into()))
@@ -340,13 +345,23 @@ pub async fn reset_password(
     db::two_factor::delete_challenges_for_user(&mut *tx, user.id).await?;
     // Whoever spent them knew the old password, which no longer works
     db::two_factor::clear_wrong_codes(&mut *tx, user.id).await?;
+    // Wrapped under the forgotten password, so it can never open again
+    db::owner_keys::delete_with_seals(&mut tx, user.id).await?;
     tx.commit().await?;
-    crate::owner_key::replace(&state.pool, user.id, &password).await?;
+    ensure_owner_key(&state, user.id, &password).await;
 
     let alert = templates::security_alert(SecurityEvent::PasswordReset, &state.app_url)?;
     state.mailer.send_in_background(user.email.clone(), alert);
 
     Ok(Json(user.into()))
+}
+
+/// The session or account already exists by now, so a key that won't open must not fail the
+/// request: the owner would be locked out of signing in.
+async fn ensure_owner_key(state: &AppState, user_id: Uuid, password: &str) {
+    if let Err(error) = crate::owner_key::ensure(&state.pool, user_id, password).await {
+        tracing::warn!(%user_id, error = %error, "the owner key could not be opened or created");
+    }
 }
 
 /// Emails a fresh link unless one went out in the last minute. The callers accept any address,

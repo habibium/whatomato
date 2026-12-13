@@ -65,16 +65,16 @@ pub async fn ensure(
     open(user_id, password, &stored).await
 }
 
-/// Replaces the wrap with one under `new_password`. The seals stay.
+/// Replaces the wrap with one under `new_password`, inside the caller's transaction so it lands
+/// with the password itself. The seals stay. False when the user has no owner key yet.
 pub async fn rewrap(
-    pool: &sqlx::PgPool,
+    conn: &mut sqlx::PgConnection,
     user_id: Uuid,
     old_password: &str,
     new_password: &str,
-) -> anyhow::Result<()> {
-    let Some(stored) = db::owner_keys::find(pool, user_id).await? else {
-        ensure(pool, user_id, new_password).await?;
-        return Ok(());
+) -> anyhow::Result<bool> {
+    let Some(stored) = db::owner_keys::find(&mut *conn, user_id).await? else {
+        return Ok(false);
     };
     let key = open(user_id, old_password, &stored).await?;
     let mut salt = [0; SALT_LEN];
@@ -90,7 +90,7 @@ pub async fn rewrap(
     )
     .await?;
     db::owner_keys::update_wrap(
-        pool,
+        &mut *conn,
         user_id,
         &salt,
         i32::try_from(MEMORY_KIB).unwrap_or(i32::MAX),
@@ -99,19 +99,7 @@ pub async fn rewrap(
         &wrap,
     )
     .await?;
-    Ok(())
-}
-
-/// Forgets the key and its seals, then makes a new key under `password`.
-pub async fn replace(
-    pool: &sqlx::PgPool,
-    user_id: Uuid,
-    password: &str,
-) -> anyhow::Result<InboxKey> {
-    let mut transaction = pool.begin().await?;
-    db::owner_keys::delete_with_seals(&mut transaction, user_id).await?;
-    transaction.commit().await?;
-    ensure(pool, user_id, password).await
+    Ok(true)
 }
 
 async fn open(user_id: Uuid, password: &str, stored: &Stored) -> anyhow::Result<InboxKey> {
