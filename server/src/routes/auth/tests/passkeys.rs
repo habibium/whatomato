@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{Method, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -517,6 +517,44 @@ async fn a_passkey_confirms_a_change_in_place_of_the_password(pool: PgPool) {
         .body(Body::from(json!({ "passkey": assertion }).to_string()))
         .unwrap();
     assert_eq!(app.send(request).await.status, StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test]
+async fn a_passkey_grant_does_not_copy_older_messages(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (user_id, session) = app.signed_in("ada@example.com").await;
+    let mut browser = Browser::new();
+    let passkey = app.register(&mut browser, &session).await;
+    crate::inbox_copy::keep_owner_message(
+        &app.pool,
+        user_id,
+        "8801700000001",
+        "A1",
+        chrono::Utc::now(),
+    )
+    .await;
+    let (assertion, ceremony) = app
+        .reauth_with(&mut browser, &session, &passkey, user_id)
+        .await;
+    let created = app
+        .call(
+            Method::POST,
+            "/agents",
+            Some(json!({
+                "name": "Claude",
+                "grant": crate::inbox_copy::grant_reading("8801700000001", 7),
+                "passkey": assertion,
+            })),
+            Some(&format!("{session}; {ceremony}")),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let connection_id =
+        Uuid::parse_str(created.body["connection"]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        crate::inbox_copy::sealed_chats(&app.pool, connection_id).await,
+        Vec::<String>::new()
+    );
 }
 
 #[sqlx::test]

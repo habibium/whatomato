@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT public_key, salt, memory_kib, iterations, parallelism, wrap\n         FROM owner_inbox_keys WHERE user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "public_key",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "owner_inbox_keys",
+            "name": "public_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "salt",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "owner_inbox_keys",
+            "name": "salt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "memory_kib",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "owner_inbox_keys",
+            "name": "memory_kib"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "iterations",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "owner_inbox_keys",
+            "name": "iterations"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "parallelism",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "owner_inbox_keys",
+            "name": "parallelism"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "owner_inbox_keys",
+            "name": "wrap"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "28f34ad5499cd737309c4ba544d3e9cc3c8a3ab262e59de708fc5321550be414"
+}

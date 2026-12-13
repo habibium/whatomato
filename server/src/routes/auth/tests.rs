@@ -5,6 +5,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::task::JoinSet;
@@ -597,6 +598,153 @@ async fn reset_password_replaces_the_password_and_ends_every_session(pool: PgPoo
             .await
             .status,
         StatusCode::OK
+    );
+}
+
+#[sqlx::test]
+async fn changing_the_password_rewraps_the_owner_key(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (user_id, cookie) = app.signed_in("ada@example.com").await;
+    let before = db::owner_keys::find(&app.pool, user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::inbox_copy::keep_owner_message(&app.pool, user_id, "8801700000001", "A1", Utc::now())
+        .await;
+
+    let wrong = app
+        .post(
+            "/change-password",
+            json!({ "current_password": "not it", "password": "new battery staple" }),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        wrong.body["details"]["current_password"],
+        json!(["is incorrect"])
+    );
+
+    let changed = app
+        .post(
+            "/change-password",
+            json!({ "current_password": PASSWORD, "password": "new battery staple" }),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert!(app.session(&cookie).await.body["user"].is_object());
+
+    let after = db::owner_keys::find(&app.pool, user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.public_key, before.public_key);
+    assert_ne!(after.wrap, before.wrap);
+    crate::owner_key::ensure(&app.pool, user_id, "new battery staple")
+        .await
+        .unwrap();
+    assert!(
+        crate::owner_key::ensure(&app.pool, user_id, PASSWORD)
+            .await
+            .is_err()
+    );
+    let seals: i64 =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM owner_seals WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(seals, 1);
+}
+
+#[sqlx::test]
+async fn resetting_the_password_drops_owner_seals_and_leaves_connection_seals(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (user_id, _) = app.signed_in("ada@example.com").await;
+    let before = db::owner_keys::find(&app.pool, user_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .public_key;
+    let account_id = crate::inbox_copy::keep_owner_message(
+        &app.pool,
+        user_id,
+        "8801700000001",
+        "A1",
+        Utc::now(),
+    )
+    .await;
+    let access = crate::agents::key::AccessKey::generate().unwrap();
+    let connection = db::agent_connections::create(
+        &app.pool,
+        db::agent_connections::NewConnection {
+            user_id,
+            name: "Reader",
+            credential: db::agent_connections::Credential::Key {
+                secret: &access.value,
+                hash: &access.hash,
+                hint: &access.hint,
+            },
+            grant: &crate::agents::Preset::AskBeforeSending.grant(),
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    db::inbox_seals::insert_body(
+        &app.pool,
+        account_id,
+        "contact",
+        "8801700000001",
+        "A1",
+        db::inbox_seals::NewSeal {
+            connection_id: connection.id,
+            kind: "body",
+            seq: 0,
+            sealed: b"already copied",
+        },
+    )
+    .await
+    .unwrap();
+    let token = app.link_token(user_id, Purpose::ResetPassword).await;
+
+    let reset = app
+        .post(
+            "/reset-password",
+            json!({ "token": token, "password": "new battery staple" }),
+            None,
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+
+    let owner_seals: i64 =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM owner_seals WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let connection_seals: i64 =
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM inbox_seals WHERE connection_id = $1")
+            .bind(connection.id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(owner_seals, 0);
+    assert_eq!(connection_seals, 1);
+    let after = db::owner_keys::find(&app.pool, user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(after.public_key, before);
+    crate::owner_key::ensure(&app.pool, user_id, "new battery staple")
+        .await
+        .unwrap();
+    assert!(
+        crate::owner_key::ensure(&app.pool, user_id, PASSWORD)
+            .await
+            .is_err()
     );
 }
 

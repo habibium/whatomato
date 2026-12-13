@@ -9,7 +9,13 @@ use super::{
     passkey::{self, Ceremony},
     password,
 };
-use crate::{db, error::AppError, state::AppState};
+use crate::{db, error::AppError, inbox_key::InboxKey, state::AppState};
+
+/// What the re-check proved. A password unwraps the owner key; a passkey does not.
+pub enum Proof {
+    Password(InboxKey),
+    Passkey,
+}
 
 const PASSWORD_MAX: usize = 128;
 
@@ -67,7 +73,7 @@ pub async fn confirm(
     jar: &CookieJar,
     user_id: Uuid,
     reauth: Reauth,
-) -> Result<(), AppError> {
+) -> Result<Proof, AppError> {
     reauth.validate()?;
     // Otherwise someone holding a stolen session cookie could guess at the password unhindered
     state.rate_limits.reauth(user_id)?;
@@ -81,13 +87,13 @@ async fn confirm_password(
     state: &AppState,
     user_id: Uuid,
     password: String,
-) -> Result<(), AppError> {
+) -> Result<Proof, AppError> {
     let hash = db::users::password_hash(&state.pool, user_id).await?;
-    if password::verify(password, Some(hash)).await? {
-        Ok(())
-    } else {
-        Err(AppError::IncorrectPassword)
+    if !password::verify(password.clone(), Some(hash)).await? {
+        return Err(AppError::IncorrectPassword);
     }
+    let key = crate::owner_key::ensure(&state.pool, user_id, &password).await?;
+    Ok(Proof::Password(key))
 }
 
 async fn confirm_passkey(
@@ -95,7 +101,7 @@ async fn confirm_passkey(
     jar: &CookieJar,
     user_id: Uuid,
     credential: &PublicKeyCredential,
-) -> Result<(), AppError> {
+) -> Result<Proof, AppError> {
     let authentication: PasskeyAuthentication = passkey::finish(
         &state.pool,
         jar,
@@ -123,5 +129,5 @@ async fn confirm_passkey(
     db::passkeys::record_use(&mut *tx, passkey_id, &stored).await?;
     tx.commit().await?;
 
-    Ok(())
+    Ok(Proof::Passkey)
 }

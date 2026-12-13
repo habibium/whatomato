@@ -1195,6 +1195,84 @@ async fn approving_a_device_code_signs_the_cli_in(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_password_at_consent_copies_kept_messages_when_the_code_is_exchanged(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (user_id, session) = app.signed_in(EMAIL).await;
+    crate::inbox_copy::keep_owner_message(
+        &app.pool,
+        user_id,
+        "8801700000001",
+        "A1",
+        chrono::Utc::now(),
+    )
+    .await;
+    let approved = approve(
+        &app,
+        &session,
+        json!({
+            "request": request(),
+            "password": PASSWORD,
+            "name": "Claude",
+            "grant": crate::inbox_copy::grant_reading("8801700000001", 7),
+        }),
+    )
+    .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let code = param(approved.body["url"].as_str().unwrap(), "code").unwrap();
+    let issued = exchange(&app, &code).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.body);
+    let id = connections(&app, &session).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let connection_id = Uuid::parse_str(&id).unwrap();
+    assert_eq!(
+        crate::inbox_copy::sealed_chats(&app.pool, connection_id).await,
+        vec!["8801700000001".to_owned()]
+    );
+}
+
+#[sqlx::test]
+async fn a_password_at_device_consent_copies_kept_messages_when_the_cli_polls(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (user_id, session) = app.signed_in(EMAIL).await;
+    let started = start_device(&app, CLI_CLIENT).await;
+    crate::inbox_copy::keep_owner_message(
+        &app.pool,
+        user_id,
+        "8801700000001",
+        "A1",
+        chrono::Utc::now(),
+    )
+    .await;
+    let approved = app
+        .call(
+            Method::POST,
+            "/agents/device/approve",
+            Some(json!({
+                "user_code": started.user_code,
+                "password": PASSWORD,
+                "name": "CLI",
+                "grant": crate::inbox_copy::grant_reading("8801700000001", 7),
+            })),
+            Some(&session),
+        )
+        .await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let issued = poll_device(&app, CLI_CLIENT, &started.device_code).await;
+    assert_eq!(issued.status, StatusCode::OK, "{}", issued.body);
+    let id = connections(&app, &session).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let connection_id = Uuid::parse_str(&id).unwrap();
+    assert_eq!(
+        crate::inbox_copy::sealed_chats(&app.pool, connection_id).await,
+        vec!["8801700000001".to_owned()]
+    );
+}
+
+#[sqlx::test]
 async fn a_user_code_tried_too_often_is_refused(pool: PgPool) {
     let app = TestApp::new(pool);
     let (_, session) = app.signed_in(EMAIL).await;

@@ -1300,3 +1300,147 @@ async fn a_file_waiting_to_go_out_shows_only_to_its_owner_and_never_as_a_page(po
     .await;
     assert_eq!(sent.status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test]
+async fn a_password_copies_kept_messages_onto_a_key_a_grant_and_a_replacement(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (owner, session) = app.signed_in("ada@example.com").await;
+    let bob = "8801700000002";
+    let now = Utc::now();
+    crate::inbox_copy::keep_owner_message(&app.pool, owner, ADA, "A1", now).await;
+    crate::inbox_copy::keep_owner_message(&app.pool, owner, ADA, "A2", now - TimeDelta::days(10))
+        .await;
+    crate::inbox_copy::keep_owner_message(&app.pool, owner, bob, "B1", now).await;
+
+    let created = call(
+        &app,
+        Method::POST,
+        "",
+        Some(json!({
+            "name": "Claude",
+            "grant": crate::inbox_copy::grant_reading(ADA, 1),
+            "password": PASSWORD,
+        })),
+        &session,
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let id = created.body["connection"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let connection_id = Uuid::parse_str(&id).unwrap();
+    let secret = created.body["key"].as_str().unwrap().to_owned();
+    assert_eq!(
+        crate::inbox_copy::sealed_chats(&app.pool, connection_id).await,
+        vec![ADA.to_owned()]
+    );
+    let key = crate::db::inbox_keys::unlock_access_key(&app.pool, connection_id, &secret)
+        .await
+        .unwrap();
+    let stored = crate::db::inbox_messages::find(
+        &app.pool,
+        crate::db::inbox_messages::Scope {
+            user_id: owner,
+            connection_id,
+            chat: Some(("contact", ADA)),
+            since: None,
+        },
+        "A1",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let parts = crate::db::inbox_seals::parts(
+        &app.pool,
+        connection_id,
+        std::slice::from_ref(&stored.chat_type),
+        std::slice::from_ref(&stored.chat_id),
+        std::slice::from_ref(&stored.message_id),
+    )
+    .await
+    .unwrap();
+    let body = crate::whatsapp::inbox::open_message(&key, connection_id, &stored, &parts).unwrap();
+    assert_eq!(body.text.as_deref(), Some("Hello"));
+    assert!(
+        crate::db::inbox_messages::find(
+            &app.pool,
+            crate::db::inbox_messages::Scope {
+                user_id: owner,
+                connection_id,
+                chat: Some(("contact", ADA)),
+                since: None,
+            },
+            "A2",
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+
+    let mut both = crate::inbox_copy::grant_reading(ADA, 1);
+    both.chats.rules.push(
+        crate::inbox_copy::grant_reading(bob, 1)
+            .chats
+            .rules
+            .remove(0),
+    );
+    let widened = call(
+        &app,
+        Method::PATCH,
+        &format!("/{id}"),
+        Some(json!({
+            "grant": both,
+            "password": PASSWORD,
+        })),
+        &session,
+    )
+    .await;
+    assert_eq!(widened.status, StatusCode::OK, "{}", widened.body);
+    let mut chats = crate::inbox_copy::sealed_chats(&app.pool, connection_id).await;
+    chats.sort();
+    assert_eq!(chats, vec![ADA.to_owned(), bob.to_owned()]);
+
+    let rotated = call(
+        &app,
+        Method::POST,
+        &format!("/{id}/rotate-key"),
+        Some(json!({ "password": PASSWORD })),
+        &session,
+    )
+    .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+    let next = rotated.body["key"].as_str().unwrap();
+    let key = crate::db::inbox_keys::unlock_access_key(&app.pool, connection_id, next)
+        .await
+        .unwrap();
+    let stored = crate::db::inbox_messages::find(
+        &app.pool,
+        crate::db::inbox_messages::Scope {
+            user_id: owner,
+            connection_id,
+            chat: Some(("contact", ADA)),
+            since: None,
+        },
+        "A1",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let parts = crate::db::inbox_seals::parts(
+        &app.pool,
+        connection_id,
+        std::slice::from_ref(&stored.chat_type),
+        std::slice::from_ref(&stored.chat_id),
+        std::slice::from_ref(&stored.message_id),
+    )
+    .await
+    .unwrap();
+    let body = crate::whatsapp::inbox::open_message(&key, connection_id, &stored, &parts).unwrap();
+    assert_eq!(body.text.as_deref(), Some("Hello"));
+    assert!(
+        crate::db::inbox_keys::unlock_access_key(&app.pool, connection_id, &secret)
+            .await
+            .is_err()
+    );
+}

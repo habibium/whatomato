@@ -837,6 +837,240 @@ async fn a_reaction_lands_on_the_message_it_names(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn message_history_keeps_a_chat_nobody_reads_once_the_owner_key_exists(pool: PgPool) {
+    let (user_id, account_id) = account(&pool).await;
+    let owner = crate::owner_key::ensure(&pool, user_id, "correct horse battery")
+        .await
+        .unwrap();
+    message_history::save(&pool, user_id, Some(30))
+        .await
+        .unwrap();
+    let (readers, _, connection_id) =
+        with_reader(&pool, user_id, account_id, reading(&[BOB])).await;
+    readers.reload(&pool).await.unwrap();
+    assert!(readers.keeps(account_id, RecipientType::Contact, ADA));
+
+    apply(
+        &pool,
+        &readers,
+        &Arrivals::default(),
+        account_id,
+        arrived(Chat::Number(ADA.to_owned()), "A1", "Hello"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept(&pool, user_id, ADA).await.len(), 1);
+    assert!(
+        inbox_messages::find(&pool, scope(user_id, connection_id, "contact", ADA), "A1")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let stored = crate::db::inbox_keys::find(&pool, connection_id)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::inbox_copy::copy_grant(
+        &pool,
+        &owner,
+        user_id,
+        connection_id,
+        &stored.public_key,
+        &reading(&[ADA]),
+    )
+    .await
+    .unwrap();
+    assert!(
+        inbox_messages::find(&pool, scope(user_id, connection_id, "contact", ADA), "A1")
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[sqlx::test]
+async fn a_kept_message_is_sealed_to_the_owner_and_to_a_reader(pool: PgPool) {
+    let (user_id, account_id) = account(&pool).await;
+    let owner = crate::owner_key::ensure(&pool, user_id, "correct horse battery")
+        .await
+        .unwrap();
+    message_history::save(&pool, user_id, Some(30))
+        .await
+        .unwrap();
+    let (readers, key, connection_id) =
+        with_reader(&pool, user_id, account_id, reading(&[ADA])).await;
+    readers.reload(&pool).await.unwrap();
+
+    apply(
+        &pool,
+        &readers,
+        &Arrivals::default(),
+        account_id,
+        arrived(Chat::Number(ADA.to_owned()), "A1", "Lunch at one?"),
+    )
+    .await
+    .unwrap();
+    apply(
+        &pool,
+        &readers,
+        &Arrivals::default(),
+        account_id,
+        Change::Edited {
+            chat: Chat::Number(ADA.to_owned()),
+            message_id: "A1".to_owned(),
+            text: Some("Lunch at two".to_owned()),
+            mentions: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let stored = inbox_messages::find(&pool, scope(user_id, connection_id, "contact", ADA), "A1")
+        .await
+        .unwrap()
+        .unwrap();
+    let parts = crate::db::inbox_seals::parts(
+        &pool,
+        connection_id,
+        std::slice::from_ref(&stored.chat_type),
+        std::slice::from_ref(&stored.chat_id),
+        std::slice::from_ref(&stored.message_id),
+    )
+    .await
+    .unwrap();
+    let body = open_message(&key, connection_id, &stored, &parts).unwrap();
+    assert_eq!(body.text.as_deref(), Some("Lunch at two"));
+
+    let owner_parts =
+        crate::db::owner_seals::parts_for(&pool, user_id, std::slice::from_ref(&stored.message_id))
+            .await
+            .unwrap();
+    let owner_body = owner_parts.iter().find(|part| part.kind == "body").unwrap();
+    let plain = owner
+        .open_seal(
+            crate::inbox_key::SealRef {
+                account_id,
+                chat_type: "contact",
+                chat_id: ADA,
+                message_id: "A1",
+                connection_id: user_id,
+                kind: "body",
+                seq: 0,
+            },
+            &owner_body.sealed,
+        )
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&plain)
+            .unwrap()
+            .contains("Lunch at one?")
+    );
+    assert!(owner_parts.iter().any(|part| part.kind == "edit"));
+}
+
+#[sqlx::test]
+async fn without_message_history_an_unread_chat_is_not_kept(pool: PgPool) {
+    let (user_id, account_id) = account(&pool).await;
+    crate::owner_key::ensure(&pool, user_id, "correct horse battery")
+        .await
+        .unwrap();
+    let readers = Readers::default();
+    readers.reload(&pool).await.unwrap();
+    apply(
+        &pool,
+        &readers,
+        &Arrivals::default(),
+        account_id,
+        arrived(Chat::Number(ADA.to_owned()), "A1", "Hello"),
+    )
+    .await
+    .unwrap();
+    assert!(kept(&pool, user_id, ADA).await.is_empty());
+}
+
+#[sqlx::test]
+async fn a_copy_stays_inside_the_grant_and_its_reach(pool: PgPool) {
+    let (user_id, account_id) = account(&pool).await;
+    let owner = crate::owner_key::ensure(&pool, user_id, "correct horse battery")
+        .await
+        .unwrap();
+    message_history::save(&pool, user_id, Some(30))
+        .await
+        .unwrap();
+    let readers = Readers::default();
+    readers.reload(&pool).await.unwrap();
+    let run = async |id: &str, chat: &str, text: &str| {
+        apply(
+            &pool,
+            &readers,
+            &Arrivals::default(),
+            account_id,
+            arrived(Chat::Number(chat.to_owned()), id, text),
+        )
+        .await
+        .unwrap();
+    };
+    run("A1", ADA, "Today").await;
+    run("A2", ADA, "Older").await;
+    run("B1", BOB, "Bob").await;
+    run("C1", "8801700000003", "Carol").await;
+    sqlx::query(
+        "UPDATE inbox_messages SET sent_at = now() - interval '10 days' WHERE message_id = 'A2'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut grant = Preset::AskBeforeSending.grant();
+    grant.chats.scope = Scope::All;
+    grant.chats.default.read = true;
+    grant.chats.reach = grant::Reach::Days(1);
+    grant.chats.rules.push(ChatRule {
+        chat: grant::Chat {
+            recipient_type: RecipientType::Contact,
+            id: BOB.to_owned(),
+            name: None,
+        },
+        read: false,
+        send: SendLevel::Ask,
+        daily_limit: None,
+        note: None,
+    });
+    let (_, _, connection_id) = with_reader(&pool, user_id, account_id, grant.clone()).await;
+    let stored = crate::db::inbox_keys::find(&pool, connection_id)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::inbox_copy::copy_grant(
+        &pool,
+        &owner,
+        user_id,
+        connection_id,
+        &stored.public_key,
+        &grant,
+    )
+    .await
+    .unwrap();
+
+    let visible = |chat: &str, id: &str| {
+        let pool = pool.clone();
+        let chat = chat.to_owned();
+        let id = id.to_owned();
+        async move {
+            inbox_messages::find(&pool, scope(user_id, connection_id, "contact", &chat), &id)
+                .await
+                .unwrap()
+                .is_some()
+        }
+    };
+    assert!(visible(ADA, "A1").await);
+    assert!(!visible(ADA, "A2").await);
+    assert!(!visible(BOB, "B1").await);
+    assert!(visible("8801700000003", "C1").await);
+}
+
+#[sqlx::test]
 async fn keeping_a_message_wakes_a_waiter_and_an_edit_does_not(pool: PgPool) {
     let (user_id, account_id) = account(&pool).await;
     let (readers, _, _) = with_reader(&pool, user_id, account_id, reading(&[ADA])).await;

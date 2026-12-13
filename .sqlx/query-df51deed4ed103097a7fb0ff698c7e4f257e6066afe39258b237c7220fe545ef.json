@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, client_id, client_name, user_id, connection_id, name, \"grant\",\n               status, interval_seconds, expires_at <= now() AS \"expired!\",\n               (last_polled_at IS NOT NULL\n                   AND last_polled_at > now() - make_interval(secs => interval_seconds))\n                   AS \"too_fast!\"\n           FROM oauth_device_codes WHERE user_code_hash = $1",
+  "query": "SELECT id, client_id, client_name, user_id, connection_id, name, \"grant\",\n               status, interval_seconds, expires_at <= now() AS \"expired!\",\n               (last_polled_at IS NOT NULL\n                   AND last_polled_at > now() - make_interval(secs => interval_seconds))\n                   AS \"too_fast!\",\n               held_code, inbox_public, inbox_wrap, owner_wrap\n           FROM oauth_device_codes WHERE device_code_hash = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -113,6 +113,50 @@
         "name": "too_fast!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "held_code",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oauth_device_codes",
+            "name": "held_code"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "inbox_public",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oauth_device_codes",
+            "name": "inbox_public"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "inbox_wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oauth_device_codes",
+            "name": "inbox_wrap"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "owner_wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "oauth_device_codes",
+            "name": "owner_wrap"
+          }
+        }
       }
     ],
     "parameters": {
@@ -131,8 +175,12 @@
       false,
       false,
       null,
-      null
+      null,
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "c474890e40f42a75a1602fa95d263217cccb7c1430c0543bc0adc74ba587452f"
+  "hash": "df51deed4ed103097a7fb0ff698c7e4f257e6066afe39258b237c7220fe545ef"
 }

@@ -13,6 +13,11 @@ pub struct NewSignIn<'a> {
     pub code_challenge: &'a str,
     pub target: Target<'a>,
     pub expires_at: DateTime<Utc>,
+    /// The connection key, wrapped under the authorization code. Absent on a row from before this.
+    pub inbox_public: Option<&'a [u8]>,
+    pub inbox_wrap: Option<&'a [u8]>,
+    /// The owner key, wrapped under the same code, when the owner typed their password.
+    pub owner_wrap: Option<&'a [u8]>,
 }
 
 /// What the owner agreed to on the consent page
@@ -37,6 +42,9 @@ pub struct SignIn {
     pub grant: Option<serde_json::Value>,
     pub used: bool,
     pub expired: bool,
+    pub inbox_public: Option<Vec<u8>>,
+    pub inbox_wrap: Option<Vec<u8>>,
+    pub owner_wrap: Option<Vec<u8>>,
 }
 
 pub async fn create(db: impl PgExecutor<'_>, new: NewSignIn<'_>) -> sqlx::Result<()> {
@@ -47,8 +55,8 @@ pub async fn create(db: impl PgExecutor<'_>, new: NewSignIn<'_>) -> sqlx::Result
     sqlx::query!(
         r#"INSERT INTO agent_sign_ins
                (code_hash, user_id, client_id, client_name, redirect_uri, code_challenge,
-                connection_id, name, "grant", expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
+                connection_id, name, "grant", expires_at, inbox_public, inbox_wrap, owner_wrap)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)"#,
         new.code_hash,
         new.user_id,
         new.client_id,
@@ -59,6 +67,9 @@ pub async fn create(db: impl PgExecutor<'_>, new: NewSignIn<'_>) -> sqlx::Result
         name,
         grant as _,
         new.expires_at,
+        new.inbox_public,
+        new.inbox_wrap,
+        new.owner_wrap,
     )
     .execute(db)
     .await?;
@@ -74,7 +85,7 @@ pub async fn find_locked(
         SignIn,
         r#"SELECT id, user_id, client_id, client_name, redirect_uri, code_challenge,
                connection_id, name, "grant", used_at IS NOT NULL AS "used!",
-               expires_at <= now() AS "expired!"
+               expires_at <= now() AS "expired!", inbox_public, inbox_wrap, owner_wrap
            FROM agent_sign_ins WHERE code_hash = $1 FOR UPDATE"#,
         code_hash
     )

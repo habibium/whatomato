@@ -5,7 +5,9 @@ pub mod authorize;
 pub mod client;
 pub(crate) mod device;
 mod metadata;
-mod token;
+pub(crate) mod token;
+
+pub(crate) use token::hold;
 
 #[cfg(test)]
 mod tests;

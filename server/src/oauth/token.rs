@@ -304,6 +304,33 @@ pub(super) fn new_inbox_key() -> InboxKey {
     InboxKey::generate()
 }
 
+pub struct HeldKey {
+    pub public_key: Vec<u8>,
+    pub inbox_wrap: Vec<u8>,
+    pub owner_wrap: Option<Vec<u8>>,
+}
+
+/// The connection key, and the owner key when `owner` is set, each wrapped under `code`.
+pub fn hold(user_id: Uuid, owner: Option<&InboxKey>, code: &str) -> anyhow::Result<HeldKey> {
+    let inbox = InboxKey::generate();
+    Ok(HeldKey {
+        public_key: inbox.public_key().to_vec(),
+        inbox_wrap: inbox.wrap_for_code(user_id, code)?,
+        owner_wrap: owner
+            .map(|key| key.wrap_for_code(user_id, code))
+            .transpose()?,
+    })
+}
+
+pub fn open_held(
+    user_id: Uuid,
+    code: &str,
+    public_key: &[u8],
+    wrap: &[u8],
+) -> anyhow::Result<InboxKey> {
+    InboxKey::open_for_code(user_id, code, public_key, wrap)
+}
+
 const WRONG_CODE: &str = "The code is wrong, was used already or has expired";
 
 async fn exchange(
@@ -353,11 +380,47 @@ async fn exchange(
         name: sign_in.name.clone(),
         grant: sign_in.grant.clone(),
     };
+    let code = form.code.as_deref().unwrap_or("");
+    let inbox = match (
+        sign_in.inbox_public.as_deref(),
+        sign_in.inbox_wrap.as_deref(),
+    ) {
+        (Some(public), Some(wrap)) => open_held(sign_in.user_id, code, public, wrap)
+            .map_err(|_| Refused::Grant(WRONG_CODE))?,
+        _ => new_inbox_key(),
+    };
+    let owner = match sign_in.owner_wrap.as_deref() {
+        Some(wrap) => {
+            let stored = crate::db::owner_keys::find(&mut *transaction, sign_in.user_id)
+                .await?
+                .ok_or(Refused::Grant(WRONG_CODE))?;
+            Some(
+                open_held(sign_in.user_id, code, &stored.public_key, wrap)
+                    .map_err(|_| Refused::Grant(WRONG_CODE))?,
+            )
+        }
+        None => None,
+    };
     let (connection_id, created) = connect(&mut transaction, &agreed).await?;
-    let inbox = new_inbox_key();
     let tokens = issue(&mut transaction, connection_id, &inbox, true).await?;
     agent_sign_ins::mark_used(&mut *transaction, sign_in.id, connection_id).await?;
+    let grant = agent_connections::find(&mut *transaction, connection_id, sign_in.user_id)
+        .await?
+        .and_then(|connection| Grant::parse(&connection.grant).ok());
     transaction.commit().await?;
+    if let (Some(owner), Some(grant)) = (owner, grant)
+        && let Err(error) = crate::inbox_copy::copy_grant(
+            &state.pool,
+            &owner,
+            sign_in.user_id,
+            connection_id,
+            inbox.public_key(),
+            &grant,
+        )
+        .await
+    {
+        tracing::warn!(%connection_id, "couldn't copy kept messages: {error:#}");
+    }
     if let Some(name) = created {
         alerts::send(state, sign_in.user_id, AgentAlert::Created { name: &name }).await;
     }

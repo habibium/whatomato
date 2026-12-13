@@ -3909,6 +3909,23 @@ mod reading {
     }
 
     #[sqlx::test]
+    async fn a_wait_does_not_return_a_message_this_connection_cannot_open(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let first = connect(&state, owner, &reader()).await;
+        let other = connect(&state, owner, &reader()).await;
+        keep(&state, &first, ADA, "A1", 10, "Secret").await;
+        let waited = wait_for_message(&state, &other, wait_input(ADA, None, 0, None))
+            .await
+            .unwrap();
+        assert!(waited.timed_out && waited.messages.is_empty());
+        let page = read_messages(&state, &other, read(ADA, None, None))
+            .await
+            .unwrap();
+        assert!(page.messages.is_empty());
+    }
+
+    #[sqlx::test]
     async fn caps_concurrent_waits_per_connection_and_per_account(pool: PgPool) {
         let state = state(pool);
         let owner = user(&state.pool).await;

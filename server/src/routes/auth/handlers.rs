@@ -11,8 +11,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::dto::{
-    Credentials, EmailAddress, EmailToken, EmailVerified, PasswordReset, SessionResponse,
-    SignInCredentials, SignInResponse, UserResponse,
+    Credentials, EmailAddress, EmailToken, EmailVerified, PasswordChange, PasswordReset,
+    SessionResponse, SignInCredentials, SignInResponse, UserResponse,
 };
 use crate::{
     AppState,
@@ -48,6 +48,7 @@ pub async fn signup(
         .pwned_passwords
         .reject_breached("password", &payload.password)
         .await?;
+    let password = payload.password.clone();
     let password_hash = password::hash(payload.password).await?;
     // Lets the verification link sign in this browser, and no other
     let binding = Token::generate()?;
@@ -68,6 +69,7 @@ pub async fn signup(
     })?;
     let link = create_link(&mut *tx, &state.app_url, user.id, Purpose::VerifyEmail).await?;
     tx.commit().await?;
+    crate::owner_key::ensure(&state.pool, user.id, &password).await?;
 
     state
         .mailer
@@ -100,6 +102,7 @@ pub async fn signin(
     state.rate_limits.signin(&email)?;
     let account = db::users::find_with_password(&state.pool, &email).await?;
     let stored_hash = account.as_ref().map(|(_, hash)| hash.clone());
+    let password = payload.password.clone();
     if !password::verify(payload.password, stored_hash).await? {
         return Err(AppError::InvalidCredentials);
     }
@@ -111,6 +114,7 @@ pub async fn signin(
     }
 
     let secure = state.secure_cookies();
+    let user_id = user.id;
     let mut tx = state.pool.begin().await?;
     // Waits for a change to two-step verification in flight, so turning it on cannot sign every
     // session out and then meet one that started without the second factor
@@ -126,6 +130,7 @@ pub async fn signin(
     };
     let jar = started.ok_or(AppError::InvalidCredentials)?;
     tx.commit().await?;
+    crate::owner_key::ensure(&state.pool, user_id, &password).await?;
 
     Ok((jar, Json(response)))
 }
@@ -259,6 +264,49 @@ pub async fn forgot_password(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// Change password
+///
+/// Checks the current password, sets the new one, and re-wraps the key that opens kept messages.
+/// Sessions stay. A reset, which does not know the current password, is the one that drops them.
+#[utoipa::path(post, path = "/change-password", request_body = PasswordChange, responses(
+    (status = OK, body = UserResponse),
+    (status = BAD_REQUEST, description = "Invalid or breached password, or the current password is wrong", body = ErrorBody),
+    (status = UNAUTHORIZED, body = ErrorBody),
+    (status = TOO_MANY_REQUESTS, body = ErrorBody),
+    (status = INTERNAL_SERVER_ERROR, body = ErrorBody),
+))]
+pub async fn change_password(
+    State(state): State<AppState>,
+    session: Session,
+    ValidatedJson(payload): ValidatedJson<PasswordChange>,
+) -> Result<Json<UserResponse>, AppError> {
+    state
+        .pwned_passwords
+        .reject_breached("password", &payload.password)
+        .await?;
+    let hash = db::users::password_hash(&state.pool, session.user.id).await?;
+    if !password::verify(payload.current_password.clone(), Some(hash)).await? {
+        return Err(AppError::Unprocessable {
+            field: "current_password",
+            problems: vec!["is incorrect".into()],
+        });
+    }
+    let password_hash = password::hash(payload.password.clone()).await?;
+    let mut tx = state.pool.begin().await?;
+    let user = db::users::set_password(&mut *tx, session.user.id, &password_hash).await?;
+    tx.commit().await?;
+    crate::owner_key::rewrap(
+        &state.pool,
+        user.id,
+        &payload.current_password,
+        &payload.password,
+    )
+    .await?;
+    let alert = templates::security_alert(SecurityEvent::PasswordChanged, &state.app_url)?;
+    state.mailer.send_in_background(user.email.clone(), alert);
+    Ok(Json(user.into()))
+}
+
 /// Reset password
 ///
 /// Spends the token from a reset email and sets the new password. Every session, sign-in waiting
@@ -282,6 +330,7 @@ pub async fn reset_password(
     let mut tx = state.pool.begin().await?;
     let user_id = consume_token(&mut tx, &payload.token, Purpose::ResetPassword).await?;
     // Hashing is the expensive step, so it waits until the token checks out
+    let password = payload.password.clone();
     let password_hash = password::hash(payload.password).await?;
     // The password changes before sessions go, so a sign-in racing this reset cannot slip a
     // session in between (see `db::sessions::insert_if_password`)
@@ -292,8 +341,9 @@ pub async fn reset_password(
     // Whoever spent them knew the old password, which no longer works
     db::two_factor::clear_wrong_codes(&mut *tx, user.id).await?;
     tx.commit().await?;
+    crate::owner_key::replace(&state.pool, user.id, &password).await?;
 
-    let alert = templates::security_alert(SecurityEvent::PasswordChanged, &state.app_url)?;
+    let alert = templates::security_alert(SecurityEvent::PasswordReset, &state.app_url)?;
     state.mailer.send_in_background(user.email.clone(), alert);
 
     Ok(Json(user.into()))

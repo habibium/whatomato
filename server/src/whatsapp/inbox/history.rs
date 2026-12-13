@@ -156,7 +156,10 @@ async fn keep(
                 },
             };
         }
-        if readers.recipients(account_id, chat.0, &chat.1).is_empty() {
+        let readable = !readers.recipients(account_id, chat.0, &chat.1).is_empty();
+        let kept_for_owner =
+            readers.owner(account_id).is_some() && readers.history(account_id).every_chat();
+        if !readable && !kept_for_owner {
             continue;
         }
         named_messages.push((chat, message));
@@ -235,6 +238,35 @@ async fn write_batch(
                 &message_id,
                 inbox_seals::NewSeal {
                     connection_id,
+                    kind: "body",
+                    seq: 0,
+                    sealed: &sealed,
+                },
+            )
+            .await?;
+        }
+        if let Some((user_id, public_key)) = readers.owner(account_id) {
+            let sealed = inbox_key::seal(
+                &public_key,
+                SealRef {
+                    account_id,
+                    chat_type: recipient_type.as_str(),
+                    chat_id: &id,
+                    message_id: &message_id,
+                    connection_id: user_id,
+                    kind: "body",
+                    seq: 0,
+                },
+                &plaintext,
+            )?;
+            crate::db::owner_seals::insert(
+                pool,
+                crate::db::owner_seals::NewSeal {
+                    account_id,
+                    chat_type: recipient_type.as_str(),
+                    chat_id: &id,
+                    message_id: &message_id,
+                    user_id,
                     kind: "body",
                     seq: 0,
                     sealed: &sealed,

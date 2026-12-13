@@ -299,23 +299,46 @@ struct Reader {
     grant: Grant,
 }
 
+struct OwnerKey {
+    user_id: Uuid,
+    public_key: Vec<u8>,
+}
+
+impl Policies {
+    fn keeps_every(&self, account_id: Uuid) -> bool {
+        self.histories.contains_key(&account_id) && self.owners.contains_key(&account_id)
+    }
+}
+
 #[derive(Default)]
 struct Policies {
     /// Connections that read at least one chat, with the public key capture seals to
     readers: HashMap<Uuid, Vec<Reader>>,
     /// Only accounts that keep history
     histories: HashMap<Uuid, History>,
+    /// The owner's public key, keyed by WhatsApp account
+    owners: HashMap<Uuid, OwnerKey>,
 }
 
 impl Readers {
     #[must_use]
     pub fn keeps(&self, account_id: Uuid, recipient_type: RecipientType, recipient: &str) -> bool {
         let policies = self.0.read().unwrap_or_else(PoisonError::into_inner);
-        policies.readers.get(&account_id).is_some_and(|readers| {
-            readers
-                .iter()
-                .any(|reader| reader.grant.reads(recipient_type, recipient))
-        })
+        policies.keeps_every(account_id)
+            || policies.readers.get(&account_id).is_some_and(|readers| {
+                readers
+                    .iter()
+                    .any(|reader| reader.grant.reads(recipient_type, recipient))
+            })
+    }
+
+    /// The owner key capture seals to, when this account has one.
+    fn owner(&self, account_id: Uuid) -> Option<(Uuid, Vec<u8>)> {
+        let policies = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        policies
+            .owners
+            .get(&account_id)
+            .map(|owner| (owner.user_id, owner.public_key.clone()))
     }
 
     /// Public keys to seal a new message to
@@ -386,7 +409,24 @@ impl Readers {
             .map(|(account_id, days)| (account_id, History::from_stored(Some(days))))
             .filter(|(_, history)| history.every_chat())
             .collect();
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Policies { readers, histories };
+        let owners = crate::db::owner_keys::public_keys_by_account(pool)
+            .await?
+            .into_iter()
+            .map(|key| {
+                (
+                    key.account_id,
+                    OwnerKey {
+                        user_id: key.user_id,
+                        public_key: key.public_key,
+                    },
+                )
+            })
+            .collect();
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Policies {
+            readers,
+            histories,
+            owners,
+        };
         Ok(())
     }
 }
@@ -688,7 +728,8 @@ async fn keep_arrived(
             sender_number(pool, account_id, (recipient_type, &id), &body.sender_jid).await?;
     }
     let recipients = readers.recipients(account_id, recipient_type, &id);
-    if recipients.is_empty() {
+    let owner = readers.owner(account_id);
+    if recipients.is_empty() && owner.is_none() {
         return Ok(());
     }
     let inserted = inbox_messages::save(
@@ -733,6 +774,23 @@ async fn keep_arrived(
                 kind: "body",
                 seq: 0,
                 sealed: &sealed,
+            },
+        )
+        .await?;
+    }
+    if let Some((user_id, public_key)) = owner {
+        seal_for_owner(
+            pool,
+            OwnerPart {
+                user_id,
+                public_key: &public_key,
+                account_id,
+                chat_type: recipient_type.as_str(),
+                chat_id: &id,
+                message_id: &message_id,
+                kind: "body",
+                seq: 0,
+                plaintext: &plaintext,
             },
         )
         .await?;
@@ -866,6 +924,33 @@ async fn seal_edit(
         )
         .await?;
     }
+    if let Some((user_id, public_key)) = readers.owner(account_id)
+        && crate::db::owner_seals::has_body(
+            pool,
+            account_id,
+            recipient_type.as_str(),
+            &id,
+            message_id,
+            user_id,
+        )
+        .await?
+    {
+        seal_for_owner(
+            pool,
+            OwnerPart {
+                user_id,
+                public_key: &public_key,
+                account_id,
+                chat_type: recipient_type.as_str(),
+                chat_id: &id,
+                message_id,
+                kind: "edit",
+                seq: 0,
+                plaintext: &plaintext,
+            },
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -921,6 +1006,86 @@ async fn seal_reaction(
         )
         .await?;
     }
+    if let Some((user_id, public_key)) = readers.owner(account_id)
+        && crate::db::owner_seals::has_body(
+            pool,
+            account_id,
+            recipient_type.as_str(),
+            &id,
+            message_id,
+            user_id,
+        )
+        .await?
+    {
+        let seq = crate::db::owner_seals::next_reaction_seq(
+            pool,
+            account_id,
+            recipient_type.as_str(),
+            &id,
+            message_id,
+            user_id,
+        )
+        .await?;
+        seal_for_owner(
+            pool,
+            OwnerPart {
+                user_id,
+                public_key: &public_key,
+                account_id,
+                chat_type: recipient_type.as_str(),
+                chat_id: &id,
+                message_id,
+                kind: "reaction",
+                seq,
+                plaintext: &plaintext,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+struct OwnerPart<'a> {
+    user_id: Uuid,
+    public_key: &'a [u8],
+    account_id: Uuid,
+    chat_type: &'a str,
+    chat_id: &'a str,
+    message_id: &'a str,
+    kind: &'a str,
+    seq: i32,
+    plaintext: &'a [u8],
+}
+
+/// Owner seals use the user id where a connection seal uses the connection id.
+async fn seal_for_owner(pool: &PgPool, part: OwnerPart<'_>) -> anyhow::Result<()> {
+    let sealed = inbox_key::seal(
+        part.public_key,
+        SealRef {
+            account_id: part.account_id,
+            chat_type: part.chat_type,
+            chat_id: part.chat_id,
+            message_id: part.message_id,
+            connection_id: part.user_id,
+            kind: part.kind,
+            seq: part.seq,
+        },
+        part.plaintext,
+    )?;
+    crate::db::owner_seals::insert(
+        pool,
+        crate::db::owner_seals::NewSeal {
+            account_id: part.account_id,
+            chat_type: part.chat_type,
+            chat_id: part.chat_id,
+            message_id: part.message_id,
+            user_id: part.user_id,
+            kind: part.kind,
+            seq: part.seq,
+            sealed: &sealed,
+        },
+    )
+    .await?;
     Ok(())
 }
 

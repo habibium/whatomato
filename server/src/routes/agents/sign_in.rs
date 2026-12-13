@@ -208,9 +208,14 @@ pub async fn approve_agent_sign_in(
         // `validate` let only those two through
         _ => return Err(AppError::NotFound),
     };
-    reauth::confirm(&state, &jar, user_id, input.reauth).await?;
+    let proof = reauth::confirm(&state, &jar, user_id, input.reauth).await?;
 
     let (code, code_hash) = Issued::Code.generate()?;
+    let owner = match &proof {
+        reauth::Proof::Password(key) => Some(key),
+        reauth::Proof::Passkey => None,
+    };
+    let held = oauth::hold(user_id, owner, &code)?;
     agent_sign_ins::create(
         &state.pool,
         NewSignIn {
@@ -222,6 +227,9 @@ pub async fn approve_agent_sign_in(
             code_challenge: &asked.code_challenge,
             target,
             expires_at: Utc::now() + oauth::CODE_TTL,
+            inbox_public: Some(&held.public_key),
+            inbox_wrap: Some(&held.inbox_wrap),
+            owner_wrap: held.owner_wrap.as_deref(),
         },
     )
     .await?;

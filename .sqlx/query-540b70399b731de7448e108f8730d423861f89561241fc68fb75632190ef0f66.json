@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oauth_device_codes\n         SET held_code = NULL, inbox_public = $2, inbox_wrap = $3, owner_wrap = $4\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "540b70399b731de7448e108f8730d423861f89561241fc68fb75632190ef0f66"
+}

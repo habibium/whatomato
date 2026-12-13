@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(max(seq), -1) AS \"seq!\"\n         FROM owner_seals\n         WHERE account_id = $1 AND chat_type = $2 AND chat_id = $3 AND message_id = $4\n           AND user_id = $5 AND kind = 'reaction'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fe9183f77a9d018cd73a31b7735e1c248a2bfa8d6ea19a87e772e34917bf98ba"
+}

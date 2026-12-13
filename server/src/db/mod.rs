@@ -13,6 +13,8 @@ pub mod message_history;
 pub mod message_templates;
 pub mod oauth_device_codes;
 pub mod outgoing_files;
+pub mod owner_keys;
+pub mod owner_seals;
 pub mod passkey_ceremonies;
 pub mod passkeys;
 pub mod push_subscriptions;

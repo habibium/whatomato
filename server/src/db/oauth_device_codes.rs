@@ -31,6 +31,46 @@ pub struct DeviceCode {
     pub interval_seconds: i32,
     pub expired: bool,
     pub too_fast: bool,
+    pub held_code: Option<Vec<u8>>,
+    pub inbox_public: Option<Vec<u8>>,
+    pub inbox_wrap: Option<Vec<u8>>,
+    pub owner_wrap: Option<Vec<u8>>,
+}
+
+pub async fn set_held(
+    db: impl PgExecutor<'_>,
+    device_code_hash: &[u8],
+    held_code: &[u8],
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE oauth_device_codes SET held_code = $2 WHERE device_code_hash = $1",
+        device_code_hash,
+        held_code,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn store_wraps(
+    db: impl PgExecutor<'_>,
+    id: Uuid,
+    inbox_public: &[u8],
+    inbox_wrap: &[u8],
+    owner_wrap: Option<&[u8]>,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE oauth_device_codes
+         SET held_code = NULL, inbox_public = $2, inbox_wrap = $3, owner_wrap = $4
+         WHERE id = $1",
+        id,
+        inbox_public,
+        inbox_wrap,
+        owner_wrap,
+    )
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub async fn insert(db: impl PgExecutor<'_>, new: NewDeviceCode<'_>) -> sqlx::Result<()> {
@@ -62,7 +102,8 @@ pub async fn lock_device_code(
                status, interval_seconds, expires_at <= now() AS "expired!",
                (last_polled_at IS NOT NULL
                    AND last_polled_at > now() - make_interval(secs => interval_seconds))
-                   AS "too_fast!"
+                   AS "too_fast!",
+               held_code, inbox_public, inbox_wrap, owner_wrap
            FROM oauth_device_codes WHERE device_code_hash = $1 FOR UPDATE"#,
         device_code_hash
     )
@@ -81,7 +122,8 @@ pub async fn lock_user_code(
                status, interval_seconds, expires_at <= now() AS "expired!",
                (last_polled_at IS NOT NULL
                    AND last_polled_at > now() - make_interval(secs => interval_seconds))
-                   AS "too_fast!"
+                   AS "too_fast!",
+               held_code, inbox_public, inbox_wrap, owner_wrap
            FROM oauth_device_codes WHERE user_code_hash = $1 FOR UPDATE"#,
         user_code_hash
     )
@@ -100,7 +142,8 @@ pub async fn find_user_code(
                status, interval_seconds, expires_at <= now() AS "expired!",
                (last_polled_at IS NOT NULL
                    AND last_polled_at > now() - make_interval(secs => interval_seconds))
-                   AS "too_fast!"
+                   AS "too_fast!",
+               held_code, inbox_public, inbox_wrap, owner_wrap
            FROM oauth_device_codes WHERE user_code_hash = $1"#,
         user_code_hash
     )

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM owner_seals\n             WHERE account_id = $1 AND chat_type = $2 AND chat_id = $3 AND message_id = $4\n               AND user_id = $5 AND kind = 'body'\n         ) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a3ea9279123b99117155c6e26d54e9d57eb2bd27f41dfc4052c0f7a0bb3bab1e"
+}

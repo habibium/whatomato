@@ -162,11 +162,17 @@ pub async fn sweep(db: impl PgExecutor<'_>, days: i32) -> sqlx::Result<u64> {
     Ok(swept.rows_affected())
 }
 
-/// Every chat with a kept message, so the sweep can drop one nobody may read any more
+/// Chats kept for an owner who does not keep every chat, so the sweep can drop one nobody reads.
+/// An owner who keeps history is left to the age sweep: those chats stay without a reader.
 pub async fn kept_chats(db: impl PgExecutor<'_>) -> sqlx::Result<Vec<(Uuid, String, String)>> {
-    let chats = sqlx::query!("SELECT DISTINCT account_id, chat_type, chat_id FROM inbox_messages")
-        .fetch_all(db)
-        .await?;
+    let chats = sqlx::query!(
+        "SELECT DISTINCT m.account_id, m.chat_type, m.chat_id
+         FROM inbox_messages m
+         JOIN whatsapp_accounts a ON a.id = m.account_id
+         WHERE NOT EXISTS (SELECT 1 FROM message_history h WHERE h.user_id = a.user_id)"
+    )
+    .fetch_all(db)
+    .await?;
     Ok(chats
         .into_iter()
         .map(|chat| (chat.account_id, chat.chat_type, chat.chat_id))

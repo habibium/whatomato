@@ -162,7 +162,7 @@ pub async fn create_agent(
 ) -> Result<(StatusCode, Json<AgentKeyIssued>), AppError> {
     let user_id = session.user.id;
     let grant = checked(input.grant, state.agent_reading)?;
-    reauth::confirm(&state, &jar, user_id, input.reauth).await?;
+    let proof = reauth::confirm(&state, &jar, user_id, input.reauth).await?;
     let key = AccessKey::generate()?;
     let connection = agent_connections::create(
         &state.pool,
@@ -182,6 +182,7 @@ pub async fn create_agent(
     )
     .await?
     .ok_or(AppError::Conflict(AT_CAP))?;
+    copy_readable(&state, proof, user_id, connection.id, &grant).await?;
     alerts::send(
         &state,
         user_id,
@@ -255,9 +256,11 @@ pub async fn update_agent(
         .grant
         .map(|grant| checked(grant, state.agent_reading))
         .transpose()?;
-    if grant.is_some() {
-        reauth::confirm(&state, &jar, user_id, input.reauth).await?;
-    }
+    let proof = if grant.is_some() {
+        Some(reauth::confirm(&state, &jar, user_id, input.reauth).await?)
+    } else {
+        None
+    };
 
     let mut transaction = state.pool.begin().await?;
     let renamed = match &input.name {
@@ -273,6 +276,11 @@ pub async fn update_agent(
     let updated = updated.ok_or(AppError::NotFound)?;
     transaction.commit().await?;
 
+    if let Some(proof) = proof
+        && let Some(grant) = grant.as_ref()
+    {
+        copy_readable(&state, proof, user_id, id, grant).await?;
+    }
     let changed = grant.is_some_and(|grant| Grant::parse(&current.grant).ok() != Some(grant));
     if changed {
         alerts::send(
@@ -374,7 +382,7 @@ pub async fn rotate_agent_key(
              it.",
         ));
     }
-    reauth::confirm(&state, &jar, user_id, input).await?;
+    let proof = reauth::confirm(&state, &jar, user_id, input).await?;
     let key = AccessKey::generate()?;
     let mut transaction = state.pool.begin().await?;
     let connection =
@@ -392,6 +400,9 @@ pub async fn rotate_agent_key(
     )
     .await?;
     transaction.commit().await?;
+    if let Ok(grant) = Grant::parse(&connection.grant) {
+        copy_readable(&state, proof, user_id, connection.id, &grant).await?;
+    }
     alerts::send(
         &state,
         user_id,
@@ -651,6 +662,31 @@ pub(super) fn checked(grant: Grant, reading: bool) -> Result<Grant, AppError> {
         field: "grant",
         problems,
     })
+}
+
+async fn copy_readable(
+    state: &AppState,
+    proof: reauth::Proof,
+    user_id: Uuid,
+    connection_id: Uuid,
+    grant: &Grant,
+) -> Result<(), AppError> {
+    let reauth::Proof::Password(owner) = proof else {
+        return Ok(());
+    };
+    let Some(stored) = crate::db::inbox_keys::find(&state.pool, connection_id).await? else {
+        return Ok(());
+    };
+    crate::inbox_copy::copy_grant(
+        &state.pool,
+        &owner,
+        user_id,
+        connection_id,
+        &stored.public_key,
+        grant,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn with_usage(

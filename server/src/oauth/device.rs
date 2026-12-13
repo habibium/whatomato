@@ -96,6 +96,13 @@ pub(super) async fn start(State(state): State<AppState>, request: Request) -> Re
             .await
             {
                 Ok(()) => {
+                    let held = state
+                        .cipher
+                        .encrypt(device_code.as_bytes(), &user_hash)
+                        .map_err(Refused::from)?;
+                    oauth_device_codes::set_held(&state.pool, &device_hash, &held)
+                        .await
+                        .map_err(Refused::from)?;
                     return Ok((device_code, display_user_code(&user_code)));
                 }
                 Err(error)
@@ -171,7 +178,7 @@ pub(super) async fn poll(state: &AppState, form: &TokenRequest, ip: IpAddr) -> R
         return limited.into_response();
     }
 
-    let polled = poll_locked(state, &hash, client_id).await;
+    let polled = poll_locked(state, &hash, client_id, device_code).await;
     match polled {
         Ok(Poll::Pending) => Refused::AuthorizationPending.into_response(),
         Ok(Poll::SlowDown) => Refused::SlowDown.into_response(),
@@ -202,7 +209,12 @@ enum Poll {
     Tokens(token::Tokens, Option<String>, uuid::Uuid),
 }
 
-async fn poll_locked(state: &AppState, hash: &[u8; 32], client_id: &str) -> Result<Poll, Refused> {
+async fn poll_locked(
+    state: &AppState,
+    hash: &[u8; 32],
+    client_id: &str,
+    device_code: &str,
+) -> Result<Poll, Refused> {
     let mut transaction = state.pool.begin().await?;
     let Some(row) = oauth_device_codes::lock_device_code(&mut transaction, hash).await? else {
         return Err(Refused::Grant(UNKNOWN_DEVICE_CODE));
@@ -241,11 +253,43 @@ async fn poll_locked(state: &AppState, hash: &[u8; 32], client_id: &str) -> Resu
         name: row.name.clone(),
         grant: row.grant.clone(),
     };
+    let inbox = match (row.inbox_public.as_deref(), row.inbox_wrap.as_deref()) {
+        (Some(public), Some(wrap)) => token::open_held(user_id, device_code, public, wrap)
+            .map_err(|_| Refused::ExpiredToken)?,
+        _ => token::new_inbox_key(),
+    };
+    let owner = match row.owner_wrap.as_deref() {
+        Some(wrap) => {
+            let stored = crate::db::owner_keys::find(&mut *transaction, user_id)
+                .await?
+                .ok_or(Refused::ExpiredToken)?;
+            Some(
+                token::open_held(user_id, device_code, &stored.public_key, wrap)
+                    .map_err(|_| Refused::ExpiredToken)?,
+            )
+        }
+        None => None,
+    };
     let (connection_id, created) = token::connect(&mut transaction, &agreed).await?;
-    let inbox = token::new_inbox_key();
     let tokens = token::issue(&mut transaction, connection_id, &inbox, true).await?;
     oauth_device_codes::mark_used(&mut *transaction, row.id, connection_id).await?;
+    let grant = crate::db::agent_connections::find(&mut *transaction, connection_id, user_id)
+        .await?
+        .and_then(|connection| crate::agents::Grant::parse(&connection.grant).ok());
     transaction.commit().await?;
+    if let (Some(owner), Some(grant)) = (owner, grant)
+        && let Err(error) = crate::inbox_copy::copy_grant(
+            &state.pool,
+            &owner,
+            user_id,
+            connection_id,
+            inbox.public_key(),
+            &grant,
+        )
+        .await
+    {
+        tracing::warn!(%connection_id, "couldn't copy kept messages: {error:#}");
+    }
     Ok(Poll::Tokens(tokens, created, user_id))
 }
 

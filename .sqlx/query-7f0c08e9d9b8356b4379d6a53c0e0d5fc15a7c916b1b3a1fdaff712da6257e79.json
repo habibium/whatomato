@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT account_id, chat_type, chat_id, message_id, kind, seq, sealed\n         FROM owner_seals\n         WHERE user_id = $1 AND message_id = ANY($2)\n         ORDER BY message_id, kind, seq",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "chat_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "chat_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "chat_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "chat_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "message_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "seq",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "sealed",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "owner_seals",
+            "name": "sealed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7f0c08e9d9b8356b4379d6a53c0e0d5fc15a7c916b1b3a1fdaff712da6257e79"
+}

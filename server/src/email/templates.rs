@@ -39,7 +39,7 @@ pub fn reset_password(link: &Url) -> Email {
         subject: "Reset your password",
         heading: "Reset your password.",
         body: format!(
-            "Someone asked to reset the password for your {PRODUCT_NAME} account. The link works once and expires in {expires}."
+            "Someone asked to reset the password for your {PRODUCT_NAME} account. The link works once and expires in {expires}. Resetting it starts a new key for kept WhatsApp messages. Messages kept until then can only be read by connections that already had them."
         ),
         body_html: None,
         action: "Choose a new password",
@@ -53,6 +53,8 @@ pub fn reset_password(link: &Url) -> Email {
 #[derive(Clone)]
 pub enum SecurityEvent {
     PasswordChanged,
+    /// A reset, which drops the owner key. Connections that already had a message keep their copy.
+    PasswordReset,
     TwoFactorEnabled,
     TwoFactorDisabled,
     RecoveryCodesRegenerated,
@@ -86,7 +88,15 @@ pub fn security_alert(event: SecurityEvent, app_url: &Url) -> anyhow::Result<Ema
             "Your password was changed",
             "Your password was changed.",
             format!(
-                "The password for your {PRODUCT_NAME} account was changed, and every device was signed out."
+                "The password for your {PRODUCT_NAME} account was changed. Messages it keeps stay readable."
+            ),
+            RESET_NOW,
+        ),
+        SecurityEvent::PasswordReset => (
+            "Your password was reset",
+            "Your password was reset.",
+            format!(
+                "The password for your {PRODUCT_NAME} account was reset, and every device was signed out. Messages kept until then can only be read by connections that already had them."
             ),
             RESET_NOW,
         ),
@@ -491,9 +501,10 @@ mod tests {
 
     const PHONE: &str = "8801700000000";
 
-    fn every_event() -> [SecurityEvent; 13] {
+    fn every_event() -> [SecurityEvent; 14] {
         [
             SecurityEvent::PasswordChanged,
+            SecurityEvent::PasswordReset,
             SecurityEvent::TwoFactorEnabled,
             SecurityEvent::TwoFactorDisabled,
             SecurityEvent::RecoveryCodesRegenerated,
@@ -616,6 +627,7 @@ mod tests {
         }
         for event in [
             SecurityEvent::PasswordChanged,
+            SecurityEvent::PasswordReset,
             SecurityEvent::TwoFactorDisabled,
             SecurityEvent::PasskeyRemoved,
         ] {

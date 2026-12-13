@@ -71,8 +71,8 @@ pub async fn insert(
     Ok(inserted.rows_affected() == 1)
 }
 
-/// Drops the key and every seal it could open. A message left with no body seal goes with the
-/// chat sweep, and immediately here when nothing remains.
+/// Drops the key and every seal it could open. A message nobody can open, not even the owner,
+/// goes now; one the owner can still open stays so a later grant can copy it.
 pub async fn forget(db: &mut sqlx::PgConnection, connection_id: Uuid) -> sqlx::Result<()> {
     sqlx::query!(
         "DELETE FROM inbox_seals WHERE connection_id = $1",
@@ -92,6 +92,11 @@ pub async fn forget(db: &mut sqlx::PgConnection, connection_id: Uuid) -> sqlx::R
              SELECT 1 FROM inbox_seals s
              WHERE s.account_id = m.account_id AND s.chat_type = m.chat_type
                AND s.chat_id = m.chat_id AND s.message_id = m.message_id AND s.kind = 'body'
+         )
+           AND NOT EXISTS (
+             SELECT 1 FROM owner_seals o
+             WHERE o.account_id = m.account_id AND o.chat_type = m.chat_type
+               AND o.chat_id = m.chat_id AND o.message_id = m.message_id AND o.kind = 'body'
          )",
     )
     .execute(&mut *db)

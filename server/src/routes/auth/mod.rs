@@ -19,6 +19,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::resend_verification))
         .routes(routes!(handlers::forgot_password))
         .routes(routes!(handlers::reset_password))
+        .routes(routes!(handlers::change_password))
         .merge(passkeys::router())
         .merge(two_factor::router())
 }

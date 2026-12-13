@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT DISTINCT account_id, chat_type, chat_id FROM inbox_messages",
+  "query": "SELECT DISTINCT m.account_id, m.chat_type, m.chat_id\n         FROM inbox_messages m\n         JOIN whatsapp_accounts a ON a.id = m.account_id\n         WHERE NOT EXISTS (SELECT 1 FROM message_history h WHERE h.user_id = a.user_id)",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "5819db312a574ca1754d43e2bbadd8add9ee08a911ccfd45ba0a5bb7170f0df1"
+  "hash": "2b93bdd947e84fae4a4993cd8f86c6e1c1192629323e6ae6101d929085288e0a"
 }

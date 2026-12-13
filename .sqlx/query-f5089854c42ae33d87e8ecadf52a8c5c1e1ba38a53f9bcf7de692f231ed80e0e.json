@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, client_id, client_name, redirect_uri, code_challenge,\n               connection_id, name, \"grant\", used_at IS NOT NULL AS \"used!\",\n               expires_at <= now() AS \"expired!\"\n           FROM agent_sign_ins WHERE code_hash = $1 FOR UPDATE",
+  "query": "SELECT id, user_id, client_id, client_name, redirect_uri, code_challenge,\n               connection_id, name, \"grant\", used_at IS NOT NULL AS \"used!\",\n               expires_at <= now() AS \"expired!\", inbox_public, inbox_wrap, owner_wrap\n           FROM agent_sign_ins WHERE code_hash = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -113,6 +113,39 @@
         "name": "expired!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "inbox_public",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "agent_sign_ins",
+            "name": "inbox_public"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "inbox_wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "agent_sign_ins",
+            "name": "inbox_wrap"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "owner_wrap",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "agent_sign_ins",
+            "name": "owner_wrap"
+          }
+        }
       }
     ],
     "parameters": {
@@ -131,8 +164,11 @@
       true,
       true,
       null,
-      null
+      null,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "5a0f98c585941239705affbc2921acf81dd11a83d2b4d10dfb785d3c602bc050"
+  "hash": "f5089854c42ae33d87e8ecadf52a8c5c1e1ba38a53f9bcf7de692f231ed80e0e"
 }

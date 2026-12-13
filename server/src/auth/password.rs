@@ -1,10 +1,11 @@
 use std::{num::NonZeroUsize, sync::LazyLock, thread};
 
 use argon2::{
-    Argon2,
+    Algorithm, Argon2, Params, Version,
     password_hash::{self, PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use tokio::sync::Semaphore;
+use zeroize::Zeroize;
 
 /// Each Argon2 run holds about 19 MiB. Without a cap, a burst of sign-ins (unknown emails
 /// included, see `DECOY_HASH`) can exhaust memory; one run per core keeps the peak fixed and
@@ -41,6 +42,32 @@ pub async fn verify(password: String, stored_hash: Option<String>) -> anyhow::Re
             Err(password_hash::Error::PasswordInvalid) => Ok(false),
             Err(e) => Err(e.into()),
         }
+    })
+    .await
+}
+
+/// Argon2id parameters for an interactive login, the same ones [`hash`] uses.
+pub const MEMORY_KIB: u32 = Params::DEFAULT_M_COST;
+pub const ITERATIONS: u32 = Params::DEFAULT_T_COST;
+pub const PARALLELISM: u32 = Params::DEFAULT_P_COST;
+
+/// 32 bytes from Argon2id over `password` and `salt`, for wrapping a key. Not a password hash.
+pub async fn derive_key(
+    password: String,
+    salt: Vec<u8>,
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+) -> anyhow::Result<[u8; 32]> {
+    run(move || {
+        let params = Params::new(memory_kib, iterations, parallelism, Some(32))?;
+        let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let mut password = password.into_bytes();
+        let mut out = [0; 32];
+        let derived = argon2.hash_password_into(&password, &salt, &mut out);
+        password.zeroize();
+        derived?;
+        Ok(out)
     })
     .await
 }

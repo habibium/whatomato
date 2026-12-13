@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE owner_inbox_keys\n         SET salt = $2, memory_kib = $3, iterations = $4, parallelism = $5, wrap = $6\n         WHERE user_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0533a47c2fec5789f8bec5d6414c77f5b056ac4be459ff836745be6798187e96"
+}

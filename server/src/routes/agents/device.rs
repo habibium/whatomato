@@ -200,13 +200,32 @@ pub async fn approve_device_code(
         }
         _ => return Err(AppError::NotFound),
     };
-    reauth::confirm(&state, &jar, user_id, input.reauth).await?;
+    let proof = reauth::confirm(&state, &jar, user_id, input.reauth).await?;
 
     let mut transaction = state.pool.begin().await?;
     let Some(locked) = lock_waiting(&state, &mut transaction, user_id, &input.user_code).await?
     else {
         return Err(missed());
     };
+    if let Some(held_code) = &locked.held_code {
+        let canonical = oauth::device::canonical_user_code(&input.user_code).ok_or_else(missed)?;
+        let user_hash = crate::agents::key::hash(&canonical);
+        let plain = state.cipher.decrypt(held_code, &user_hash)?;
+        let device_code = String::from_utf8(plain.to_vec()).map_err(|_| missed())?;
+        let owner = match &proof {
+            reauth::Proof::Password(key) => Some(key),
+            reauth::Proof::Passkey => None,
+        };
+        let held = oauth::hold(user_id, owner, &device_code)?;
+        oauth_device_codes::store_wraps(
+            &mut *transaction,
+            locked.id,
+            &held.public_key,
+            &held.inbox_wrap,
+            held.owner_wrap.as_deref(),
+        )
+        .await?;
+    }
     let saved = oauth_device_codes::approve(&mut *transaction, locked.id, user_id, target).await?;
     transaction.commit().await?;
     if !saved {

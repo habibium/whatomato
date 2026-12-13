@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO owner_inbox_keys\n             (user_id, public_key, salt, memory_kib, iterations, parallelism, wrap)\n         VALUES ($1, $2, $3, $4, $5, $6, $7)\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba34fae8e425e4475e88358f828d4e9c15cc1da8999b0227e680c725edf97f8b"
+}

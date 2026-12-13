@@ -66,29 +66,16 @@ impl InboxKey {
     /// # Errors
     /// The system random number generator failed, or the wrap could not be sealed.
     pub fn wrap(&self, connection_id: Uuid, secret: &str) -> anyhow::Result<Vec<u8>> {
-        let mut salt = [0; SALT_LEN];
-        getrandom::fill(&mut salt).context("system random number generator failed")?;
-        let mut key = wrapping_key(secret.as_bytes(), &salt)?;
-        let nonce = XNonce::try_generate().context("system random number generator failed")?;
-        let aead = XChaCha20Poly1305::new(&Key::from(key));
-        key.zeroize();
-        let associated = wrap_aad(connection_id);
-        let ciphertext = aead
-            .encrypt(
-                &nonce,
-                Payload {
-                    msg: &self.private,
-                    aad: &associated,
-                },
-            )
-            .map_err(|_| anyhow!("wrapping the inbox key failed"))?;
-        Ok([
-            &[WRAP_VERSION],
-            salt.as_slice(),
-            nonce.as_slice(),
-            &ciphertext,
-        ]
-        .concat())
+        seal_private(&self.private, secret, &connection_aad(connection_id))
+    }
+
+    /// Wraps the private key under a code the client presents at the token exchange. The
+    /// connection does not exist yet, so the wrap is bound to `user_id` instead.
+    ///
+    /// # Errors
+    /// The system random number generator failed, or the wrap could not be sealed.
+    pub fn wrap_for_code(&self, user_id: Uuid, secret: &str) -> anyhow::Result<Vec<u8>> {
+        seal_private(&self.private, secret, &code_aad(user_id))
     }
 
     /// The key a wrap was made for, checked against the stored public key.
@@ -101,6 +88,28 @@ impl InboxKey {
         public: &[u8],
         wrapped: &[u8],
     ) -> anyhow::Result<Self> {
+        Self::open_bound(secret, public, wrapped, &connection_aad(connection_id))
+    }
+
+    /// Opens a wrap made by [`Self::wrap_for_code`].
+    ///
+    /// # Errors
+    /// `wrapped` is malformed, `secret` is wrong, or the public key doesn't match.
+    pub fn open_for_code(
+        user_id: Uuid,
+        secret: &str,
+        public: &[u8],
+        wrapped: &[u8],
+    ) -> anyhow::Result<Self> {
+        Self::open_bound(secret, public, wrapped, &code_aad(user_id))
+    }
+
+    fn open_bound(
+        secret: &str,
+        public: &[u8],
+        wrapped: &[u8],
+        associated: &[u8],
+    ) -> anyhow::Result<Self> {
         let (&version, rest) = wrapped.split_first().context("inbox key wrap is empty")?;
         anyhow::ensure!(version == WRAP_VERSION, "unknown inbox key wrap version");
         let (salt, rest) = rest
@@ -109,30 +118,30 @@ impl InboxKey {
         let (nonce, ciphertext) = rest
             .split_at_checked(NONCE_LEN)
             .context("inbox key wrap is truncated")?;
-        let mut key = wrapping_key(secret.as_bytes(), salt)?;
-        let aead = XChaCha20Poly1305::new(&Key::from(key));
-        key.zeroize();
+        let mut material = wrapping_key(secret.as_bytes(), salt)?;
+        let aead = XChaCha20Poly1305::new(&Key::from(material));
+        material.zeroize();
         let mut private = aead
             .decrypt(
                 nonce.try_into()?,
                 Payload {
                     msg: ciphertext,
-                    aad: &wrap_aad(connection_id),
+                    aad: associated,
                 },
             )
             .map_err(|_| anyhow!("inbox key wrap failed authentication"))?;
-        let key = Self::from_parts(&private, public);
+        let opened = Self::from_parts(&private, public);
         private.zeroize();
         let derived = <Kem as KemTrait>::sk_to_pk(
-            &<Kem as KemTrait>::PrivateKey::from_bytes(&key.private)
+            &<Kem as KemTrait>::PrivateKey::from_bytes(&opened.private)
                 .map_err(|_| anyhow!("inbox private key is malformed"))?,
         )
         .to_bytes();
         anyhow::ensure!(
-            derived.as_slice() == key.public.as_slice(),
+            derived.as_slice() == opened.public.as_slice(),
             "inbox public key doesn't match the wrapped private key"
         );
-        Ok(key)
+        Ok(opened)
     }
 
     /// Opens a seal made for this key.
@@ -164,6 +173,22 @@ impl InboxKey {
         )
         .map_err(|_| anyhow!("inbox seal failed authentication"))?;
         Ok(Zeroizing::new(plain))
+    }
+
+    pub(crate) fn private_bytes(&self) -> &[u8] {
+        &self.private
+    }
+
+    /// A key from its private half. The public half is derived and must equal `public` when given.
+    pub(crate) fn from_private(private: &[u8], public: &[u8]) -> anyhow::Result<Self> {
+        let secret = <Kem as KemTrait>::PrivateKey::from_bytes(private)
+            .map_err(|_| anyhow!("inbox private key is malformed"))?;
+        let derived = <Kem as KemTrait>::sk_to_pk(&secret).to_bytes();
+        anyhow::ensure!(
+            derived.as_slice() == public,
+            "inbox public key doesn't match the wrapped private key"
+        );
+        Ok(Self::from_parts(private, public))
     }
 
     fn from_parts(private: &[u8], public: &[u8]) -> Self {
@@ -228,10 +253,43 @@ pub fn seal(public_key: &[u8], bound: SealRef<'_>, plaintext: &[u8]) -> anyhow::
     Ok([&[SEAL_VERSION], enc.as_slice(), ciphertext.as_slice()].concat())
 }
 
-fn wrap_aad(connection_id: Uuid) -> Vec<u8> {
+fn seal_private(private: &[u8], secret: &str, associated: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut salt = [0; SALT_LEN];
+    getrandom::fill(&mut salt).context("system random number generator failed")?;
+    let mut material = wrapping_key(secret.as_bytes(), &salt)?;
+    let nonce = XNonce::try_generate().context("system random number generator failed")?;
+    let aead = XChaCha20Poly1305::new(&Key::from(material));
+    material.zeroize();
+    let ciphertext = aead
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: private,
+                aad: associated,
+            },
+        )
+        .map_err(|_| anyhow!("wrapping the inbox key failed"))?;
+    Ok([
+        &[WRAP_VERSION],
+        salt.as_slice(),
+        nonce.as_slice(),
+        &ciphertext,
+    ]
+    .concat())
+}
+
+fn connection_aad(connection_id: Uuid) -> Vec<u8> {
     let mut aad = Vec::with_capacity(1 + 16);
     aad.push(WRAP_VERSION);
     aad.extend_from_slice(connection_id.as_bytes());
+    aad
+}
+
+/// Distinct from [`connection_aad`], so a code wrap cannot be opened as a connection wrap.
+fn code_aad(user_id: Uuid) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(2 + 16);
+    aad.extend_from_slice(&[WRAP_VERSION, 2]);
+    aad.extend_from_slice(user_id.as_bytes());
     aad
 }
 

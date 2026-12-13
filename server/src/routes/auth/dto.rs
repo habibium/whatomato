@@ -41,6 +41,14 @@ pub(super) struct EmailToken {
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
+pub(super) struct PasswordChange {
+    #[validate(length(min = 1, max = 128, message = "must be between 1 and 128 characters"))]
+    pub current_password: String,
+    #[validate(length(min = 8, max = 128, message = "must be between 8 and 128 characters"))]
+    pub password: String,
+}
+
+#[derive(Deserialize, Validate, ToSchema)]
 pub(super) struct PasswordReset {
     /// The token from the reset email's link
     #[validate(length(min = 1, max = 128, message = "must be between 1 and 128 characters"))]
