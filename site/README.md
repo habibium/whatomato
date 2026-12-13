@@ -28,6 +28,7 @@ Run these from the repository root.
 | `integrations/changelog.mjs` | Writes the Changelog page from the repository's `CHANGELOG.md` |
 | `public/_headers` | Cache and security headers Cloudflare applies |
 | `public/_redirects` | Sends `/` to the first page with a 301, since the site has no front page |
+| `public/install.sh` | Installer for the `whatomato` command, served at `/install.sh` |
 | `wrangler.jsonc` | Where and how the site deploys |
 
 ## Writing a page

@@ -1,13 +1,37 @@
 ---
 title: The command line
-description: Build the whatomato command from source, sign in with a device code, and run the same actions an agent can.
+description: Install the whatomato command, sign in with a device code, and run the same actions an agent can.
 ---
 
 `whatomato` is a command for the same actions an [agent connection](/agents/connect/) can take. It signs in as you. A script can pass an access key instead.
 
-Build it from the [source repository](https://github.com/habibium/whatomato).
-
 ## Install
+
+On Linux or macOS:
+
+```sh
+curl -fsSL https://docs.whatomato.habibium.com/install.sh | sh
+```
+
+That downloads the latest release for your machine from the [releases page](https://github.com/habibium/whatomato/releases), checks it against `SHA256SUMS`, and copies `whatomato` to `~/.local/bin`. It does not ask for a password. You need `curl` or `wget`, and `sha256sum` on Linux or `shasum` on macOS.
+
+`WHATOMATO_INSTALL_DIR` chooses the directory. `WHATOMATO_VERSION` chooses a version, such as `0.9.1`, instead of the latest. If the directory is not on `PATH`, the script prints the line that adds it.
+
+You can download an archive yourself. `SHA256SUMS` in the same release is the checksum of each file.
+
+| Machine | File |
+| --- | --- |
+| Linux on 64-bit Intel or AMD | `whatomato-<version>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux on 64-bit ARM | `whatomato-<version>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS on Intel | `whatomato-<version>-x86_64-apple-darwin.tar.gz` |
+| macOS on Apple silicon | `whatomato-<version>-aarch64-apple-darwin.tar.gz` |
+| Windows on 64-bit Intel or AMD | `whatomato-<version>-x86_64-pc-windows-msvc.zip` |
+
+The Linux files use musl, so they run on most distributions without that system's glibc.
+
+On Windows, download the zip, extract `whatomato.exe`, and put that file on your `PATH`.
+
+### From source
 
 You need Rust. Stable is enough.
 
@@ -17,7 +41,9 @@ cd whatomato
 cargo install --path cli --locked
 ```
 
-That puts `whatomato` on your `PATH` when `~/.cargo/bin` is already there. `whatomato --help` lists the commands.
+That puts `whatomato` on your `PATH` when `~/.cargo/bin` is already there.
+
+`whatomato --help` lists the commands.
 
 The default server is the instance I host, `https://whatomato.habibium.com`. For one you run yourself, pass `--server` with its address, or set `WHATOMATO_SERVER`. In development, use the web app's address, because that is where you sign in.
 
