@@ -17,6 +17,7 @@ ENV SQLX_OFFLINE=true
 COPY Cargo.toml Cargo.lock ./
 COPY .sqlx ./.sqlx
 COPY server ./server
+COPY cli ./cli
 # cache mounts keep the registry and target dir between builds; the binary is copied out because mounts vanish
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
