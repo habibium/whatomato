@@ -72,8 +72,7 @@ const compose = `services:
 
   <Statement id="start" text="docker compose up -d" moment="liquid-type" mono>
     <p>
-      The server applies its database migrations as it starts, and reports healthy once
-      <code>/api/health</code> answers, the database included.
+      The server applies its database migrations as it starts, and reports healthy once <code>/api/health</code> answers, the database included.
     </p>
     <p>
       An upgrade is <code>docker compose pull</code> and the same command again. Migrations only go forward,
