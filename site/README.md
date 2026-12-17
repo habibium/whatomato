@@ -1,6 +1,6 @@
 # Whatomato documentation
 
-The public documentation site, built with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). It is a static site that deploys by itself, apart from the app image, so fixing a page never restarts anyone's WhatsApp connection.
+The public site, built with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). It holds a home page, three pages about what Whatomato does, and the documentation. It is a static site that deploys by itself, apart from the app image, so fixing a page never restarts anyone's WhatsApp connection.
 
 ## Commands
 
@@ -17,17 +17,22 @@ Run these from the repository root.
 
 | Path | What it holds |
 | --- | --- |
-| `src/content/docs/` | The pages, as Markdown. The folder is the URL |
+| `src/content/docs/` | The docs, as Markdown. The folder is the URL |
+| `src/pages/` | The home page and the pages about agents, security and self-hosting, outside Starlight, at `/`, `/ai-agents/`, `/security/` and `/self-hosting/` |
+| `src/layouts/Marketing.astro` | Their header, the docs panel and the footer |
+| `src/styles/marketing.css` | Their styles: the docs' wash, sheet and ink, the tomato's green, Gabarito headings |
+| `src/components/marketing/` | Their pieces: `Pic` shows a screenshot pair, and `Marquee`, `Chapters` and `Statement` hold each page's one moving part |
+| `public/moments/` | The scripts that run those moving parts, one folder each |
 | `astro.config.mjs` | Site settings and the sidebar, listed by hand |
-| `src/consts.mjs` | The site's address, the app's address, the source address and the first page |
+| `src/consts.mjs` | The site's address, the app's address, the source address and the docs' first page |
 | `src/stars.mjs` | Fetches the repository's star count for the header, once per build |
 | `src/styles/theme.css` | The app's colours, type and framed sheet, carried over to Starlight |
-| `src/components/` | The Starlight components replaced to match the app, and `Screenshot`. `Header` centres the search box; `SocialIcons` holds the star count and **Open app**, in the header and the phone menu |
+| `src/components/` | The Starlight components replaced to match the app, and `Screenshot`. `SiteTitle` links the name to the home page and **Docs** to the docs' first page; `Header` centres the search box; `SocialIcons` holds the star count and **Open app**, in the header and the phone menu |
 | `src/assets/screenshots/` | The pictures of the app, each as a light and a dark file |
 | `screenshots/` | The demo the pictures are taken from, and the scripts that take them |
 | `integrations/changelog.mjs` | Writes the Changelog page from the repository's `CHANGELOG.md` |
 | `public/_headers` | Cache and security headers Cloudflare applies |
-| `public/_redirects` | Sends `/` to the first page with a 301, since the site has no front page |
+| `public/og.jpg` | The share picture of the pages outside the docs |
 | `public/install.sh` | Installer for the `whatomato` command, served at `/install.sh` |
 | `wrangler.jsonc` | Where and how the site deploys |
 
@@ -41,7 +46,16 @@ Use `.mdx` only when a page needs a component, such as `Steps`, `Tabs` or `Scree
 
 A picture of the app goes in with `<Screenshot name="messages-list" alt="..." />`, after `import Screenshot from '../../../components/Screenshot.astro'`. It shows the light or the dark file to match the reader's theme. [screenshots/README.md](screenshots/README.md) says how the pictures are taken, and from what.
 
-The site has no front page: `/` redirects to `HOME_PATH` in `src/consts.mjs`, by `public/_redirects` on Cloudflare and by the `redirects` setting in `astro.config.mjs` everywhere else. Change both together.
+## The pages outside the docs
+
+`/` is the home page, and `/ai-agents/`, `/security/` and `/self-hosting/` say what Whatomato does for each subject, linking into the docs for the details. They are Astro pages in `src/pages/` with their own layout, so Starlight's sidebar and search stay with the docs. They keep the docs' theme choice, under the same `starlight-theme` key.
+
+- Every claim on them comes from the docs or the code. Show UI labels in bold as the app shows them, and keep the copy plain: no prices, customer counts, quotes or figures the code doesn't set.
+- Each section is one screen tall at desktop width and shows a picture of the app from the demo, as `<Pic name="..." alt="..." width={...} />` inside a `.shot.frame`. The new shots in [screenshots/README.md](screenshots/README.md) are the ones these pages use.
+- Each page has one moving part, which rests under reduced motion, and on a phone unless its script runs there. Its element carries `data-moment` with the part's name, and its script is `public/moments/<name>/moment.js`.
+- A new page passes `title`, `description` and its closing heading to the layout, and gets a link in the layout's `pages` list.
+
+The docs' title links **Whatomato** to `/` and **Docs** to `DOCS_PATH` in `src/consts.mjs`.
 
 The header's star count is fetched when the site builds, with `GITHUB_TOKEN` if it is set, and each page asks GitHub again at most once an hour. A build that can't reach GitHub shows the button without a count.
 
