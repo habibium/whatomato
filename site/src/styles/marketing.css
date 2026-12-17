@@ -1373,9 +1373,16 @@ strong {
   }
 }
 
-/* Stacked on a phone, these hold two screens of content */
+/* A phone keeps one screen's worth: the first of a pair of pictures, and the cards without theirs */
 @media (max-width: 639px) {
-  .two-on-phone {
-    --hm: 2;
+  .pair--phone-one > :nth-child(2),
+  .sheet-card .shot {
+    display: none;
+  }
+  .pair--phone-one > .shot {
+    height: 320px;
+  }
+  .sheet-card .code {
+    min-height: 0;
   }
 }
