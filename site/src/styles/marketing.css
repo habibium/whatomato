@@ -784,8 +784,6 @@ section.split-screen > .wrap {
 .rows > li,
 .rows > div {
   border-bottom: 1px solid var(--line);
-  display: grid;
-  gap: 4px 24px;
   padding-block: 14px;
 }
 
@@ -805,6 +803,8 @@ section.split-screen > .wrap {
 
 .rows--pair > li,
 .rows--pair > div {
+  display: grid;
+  gap: 4px 24px;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
 }
 
@@ -1241,4 +1241,86 @@ footer.closing > .wrap {
 
 .sheet-card .code {
   overflow: hidden;
+}
+
+/* A terminal reads the same in both themes */
+.terminal {
+  align-items: flex-start;
+  background: #121212;
+  color: #e6e6e6;
+  display: flex;
+  padding: clamp(20px, 4vw, 40px);
+}
+
+.terminal pre {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.8;
+  margin: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+
+strong {
+  font-weight: 600;
+}
+
+.hero__card--code {
+  background: #121212;
+  color: #e6e6e6;
+  padding: 20px 24px;
+  width: min(420px, 72%);
+}
+
+.hero__card--code pre {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Two columns compared row by row, a hairline under each */
+.compare {
+  border-collapse: collapse;
+  font-size: 17px;
+  width: 100%;
+}
+
+.compare th,
+.compare td {
+  border-bottom: 1px solid var(--line);
+  padding: 18px 24px 18px 0;
+  text-align: start;
+  vertical-align: top;
+}
+
+.compare thead th {
+  border-bottom-color: var(--line-strong);
+  color: var(--muted);
+  font-size: var(--t-small);
+  font-weight: 500;
+}
+
+.compare tbody th {
+  font-weight: 500;
+  width: 26%;
+}
+
+.compare td {
+  color: var(--soft);
+  width: 37%;
+}
+
+@media (max-width: 639px) {
+  .compare {
+    font-size: 15px;
+  }
+  .compare th,
+  .compare td {
+    padding-inline-end: 12px;
+  }
+  .compare tbody th {
+    width: 30%;
+  }
 }
