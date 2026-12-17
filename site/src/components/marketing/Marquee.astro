@@ -1,0 +1,137 @@
+---
+interface Props {
+  label: string
+  words: string[]
+}
+
+const { label, words } = Astro.props
+---
+
+<div class="marquee" data-scroll-moment="marquee-row" data-marquee>
+  <div class="marquee__window">
+    <ul class="marquee__list" aria-label={label}>
+      {words.map((word) => <li>{word}</li>)}
+      {
+        words.map((word) => (
+          <li class="marquee__copy" aria-hidden="true">
+            {word}
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+  <button class="marquee__pause" type="button" aria-pressed="false" data-marquee-pause>
+    <span class="sr-only" data-label>Pause the moving row</span>
+    <svg class="marquee__icon-pause" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2v8M8.5 2v8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+    <svg class="marquee__icon-play" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2 10 6 3.5 10Z" fill="currentColor"></path></svg>
+  </button>
+</div>
+
+<style>
+  .marquee {
+    align-items: center;
+    display: flex;
+    gap: 16px;
+  }
+  .marquee__window {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    padding-block: 4px;
+  }
+  .marquee__list {
+    display: flex;
+    width: max-content;
+  }
+  .marquee__list li {
+    background: var(--sheet);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    flex-shrink: 0;
+    font-size: 17px;
+    font-weight: 500;
+    margin-inline-end: 12px;
+    padding: 12px 20px;
+    white-space: nowrap;
+  }
+  [data-running] .marquee__window {
+    mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
+  }
+  /* Two copies of the row, so moving it by half its width starts it over without a jump */
+  [data-running] .marquee__list {
+    animation: marquee 60s linear infinite;
+  }
+  .marquee:hover .marquee__list,
+  .marquee[data-paused] .marquee__list {
+    animation-play-state: paused;
+  }
+  .marquee__pause {
+    align-items: center;
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    display: none;
+    flex-shrink: 0;
+    height: 44px;
+    justify-content: center;
+    transition: background-color 150ms var(--ease);
+    width: 44px;
+  }
+  [data-running] .marquee__pause {
+    display: inline-flex;
+  }
+  .marquee__pause svg {
+    height: 12px;
+    width: 12px;
+  }
+  .marquee__icon-play,
+  [data-paused] .marquee__icon-pause {
+    display: none;
+  }
+  [data-paused] .marquee__icon-play {
+    display: block;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .marquee__pause:hover {
+      background: var(--tint);
+    }
+  }
+  @keyframes marquee {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  /* At rest the row wraps: on a phone, under reduced motion and without script */
+  .marquee:not([data-running]) .marquee__list {
+    flex-wrap: wrap;
+    row-gap: 12px;
+    width: auto;
+  }
+  .marquee:not([data-running]) .marquee__copy {
+    display: none;
+  }
+  @media (max-width: 639px) {
+    .marquee__list li {
+      font-size: 15px;
+      padding: 10px 16px;
+    }
+  }
+</style>
+
+<script>
+  const still =
+    matchMedia('(prefers-reduced-motion: reduce)').matches || matchMedia('(max-width: 639px)').matches
+  for (const marquee of document.querySelectorAll<HTMLElement>('[data-marquee]')) {
+    if (still) continue
+    marquee.setAttribute('data-running', '')
+    marquee.setAttribute('data-moment-mounted', '')
+    const button = marquee.querySelector<HTMLButtonElement>('[data-marquee-pause]')
+    const label = button?.querySelector('[data-label]')
+    button?.addEventListener('click', () => {
+      const paused = marquee.toggleAttribute('data-paused')
+      button.setAttribute('aria-pressed', String(paused))
+      if (label) label.textContent = paused ? 'Play the moving row' : 'Pause the moving row'
+    })
+  }
+</script>

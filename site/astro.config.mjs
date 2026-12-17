@@ -7,7 +7,7 @@ import starlightLinksValidator from 'starlight-links-validator'
 import starlightLlmsTxt from 'starlight-llms-txt'
 
 import { changelog } from './integrations/changelog.mjs'
-import { HOME_PATH, SITE_URL, SOURCE_URL } from './src/consts.mjs'
+import { SITE_URL, SOURCE_URL } from './src/consts.mjs'
 
 // openapi.json carries the Cargo workspace version, as it does for the web app
 const appVersion = JSON.parse(
@@ -20,8 +20,6 @@ const description =
 export default defineConfig({
   site: SITE_URL,
   trailingSlash: 'always',
-  // There is no front page; public/_redirects does the same on Cloudflare with a 301
-  redirects: { '/': HOME_PATH },
   vite: {
     define: { __APP_VERSION__: JSON.stringify(appVersion) },
   },
