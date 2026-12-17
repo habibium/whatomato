@@ -75,7 +75,7 @@ const repeats = [
     </div>
   </section>
 
-  <section id="schedules" aria-labelledby="schedules-h">
+  <section id="schedules" class="two-on-phone" aria-labelledby="schedules-h">
     <div class="wrap">
       <div class="head">
         <h2 id="schedules-h">Schedules that follow the week or the sun</h2>
@@ -86,14 +86,14 @@ const repeats = [
       </div>
       <Marquee label="Repeats you can set" words={repeats} />
       <div class="pair fill">
-        <div class="shot shot--cut shot--foot">
+        <div class="shot frame shot--cut shot--foot">
           <Pic
             name="message-recurring"
             alt="The New message form set to Recurring: every week on Monday, Wednesday and Friday at 6:00 PM"
             width={520}
           />
         </div>
-        <div class="shot shot--cut shot--foot">
+        <div class="shot frame shot--cut shot--foot">
           <Pic
             name="message-sun"
             alt="The same form with the schedule following the sun: every day, 45 minutes before sunset"
@@ -120,7 +120,7 @@ const repeats = [
         <p class="more"><a class="link" href="/guides/templates/">Read about templates and variables</a></p>
       </div>
       <div class="split__media">
-        <div class="shot shot--cut shot--lit">
+        <div class="shot frame shot--cut shot--lit">
           <Pic
             name="template-use"
             alt="A new message opened from the Payment reminder template, with its text in the Message field and a preview of how it will read"
@@ -147,7 +147,7 @@ const repeats = [
         <p class="more"><a class="link" href="/ai-agents/">See how agent access works</a></p>
       </div>
       <div class="split__media">
-        <div class="shot shot--cut">
+        <div class="shot frame shot--cut">
           <Pic
             name="agents-requests"
             alt="Three requests waiting on the Agents page, each with who asked, who the message goes to, its whole text, and Reject, Edit and Approve buttons"
@@ -174,7 +174,7 @@ const repeats = [
         <p class="more"><a class="link" href="/security/">See what is kept, and who can open it</a></p>
       </div>
       <div class="split__media">
-        <div class="shot shot--whole shot--lit">
+        <div class="shot frame shot--whole shot--lit">
           <Pic
             name="whatsapp-history"
             alt="The Message history section of the WhatsApp page, with the choice of what Whatomato keeps for agents to read"
@@ -215,7 +215,7 @@ const repeats = [
         </div>
       </div>
       <div class="split__media">
-        <div class="shot shot--cut shot--lit">
+        <div class="shot frame shot--cut shot--lit">
           <Pic
             name="whatsapp-connected"
             alt="The WhatsApp page with a connected number, Pause and Unlink buttons, and the groups the number is in"
@@ -225,7 +225,7 @@ const repeats = [
       </div>
     </div>
   </section>
-  <section id="run" aria-labelledby="run-h">
+  <section id="run" class="two-on-phone" aria-labelledby="run-h">
     <div class="wrap">
       <div class="head">
         <h2 id="run-h">Whatomato, hosted or on your server</h2>
@@ -238,7 +238,7 @@ const repeats = [
             I run a hosted instance at whatomato.habibium.com. Sign up, link your number, and schedule. Agent
             reading is off there for now.
           </p>
-          <div class="shot shot--cut fill">
+          <div class="shot frame shot--cut fill">
             <Pic
               name="first-run"
               alt="The Messages page of a new account, pointing to the WhatsApp page to link a number first"
