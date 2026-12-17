@@ -1,0 +1,169 @@
+---
+import Pic from '../components/marketing/Pic.astro'
+import Statement from '../components/marketing/Statement.astro'
+import Marketing from '../layouts/Marketing.astro'
+import { APP_URL } from '../consts.mjs'
+
+const arrow =
+  '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+---
+
+<Marketing
+  title="Whatomato security: sealed messages, passkeys and approvals"
+  description="How Whatomato guards the WhatsApp number it sends from: kept messages sealed to a key your password opens, passkeys and authenticator codes, and your password again before the changes that matter."
+  close={{
+    heading: 'Two-step verification for your account',
+    text: 'Sign in, open <strong>Settings</strong> and choose <strong>Turn on</strong> under <strong>Two-step verification</strong>, or add a passkey under <strong>Passkeys</strong>.',
+  }}
+>
+  <section class="hero" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero__text">
+        <h1 id="hero-h">Security for an app that sends as you</h1>
+        <p class="hero__lead">
+          Whoever gets into your Whatomato account can message people from your number. So the messages it
+          keeps are sealed to your password, and a passkey or an authenticator code can guard the sign-in.
+        </p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href={APP_URL}>
+            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+          </a>
+          <a class="btn btn--secondary" href="/guides/account-security/">Read about account security</a>
+        </div>
+        <p class="hero__fact">Your key is wrapped under one that Argon2id derives from your password.</p>
+      </div>
+      <div class="hero__art">
+        <div class="hero__window">
+          <Pic
+            name="settings-window"
+            alt="The Settings page of Whatomato: the account, the password and two-step verification"
+            width={1200}
+            eager
+          />
+        </div>
+        <div class="hero__card">
+          <Pic
+            name="passkeys-card"
+            alt="The Passkeys section of Settings, with an Add a passkey button"
+            width={456}
+            eager
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <Statement id="sealed" text="Sealed to you" moment="letters-assemble">
+    <p>
+      Each message Whatomato keeps is sealed to your own key, and to each agent connection that may read
+      that chat. A dump of the database with the server’s encryption key can’t open them.
+    </p>
+    <p>
+      A connection opens its copies only while a request presents its access key or token. There is no search
+      index the server can read by itself.
+    </p>
+  </Statement>
+
+  <section id="kept" class="split-screen" aria-labelledby="kept-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="kept-h">What Whatomato keeps</h2>
+        <p class="lead">
+          Nothing you receive, unless an agent may read that chat or you turn on
+          <strong>Message history</strong>. Then:
+        </p>
+        <dl class="rows rows--pair">
+          <div><dt>Sealed</dt><dd>Who wrote each message, and its text.</dd></div>
+          <div><dt>In the clear</dt><dd>Which chat, when, and whether you sent it.</dd></div>
+          <div><dt>Not kept</dt><dd>Pictures and files, and view-once messages.</dd></div>
+          <div><dt>Deleted</dt><dd>What you delete on WhatsApp, and what falls outside the time you chose.</dd></div>
+        </dl>
+        <p><a class="link" href="/agents/reading-chats/#whats-kept">Read what is kept</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--whole shot--lit">
+          <Pic
+            name="whatsapp-history"
+            alt="The Message history section of the WhatsApp page, with the choice of what Whatomato keeps"
+            width={480}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="password" class="split-screen" aria-labelledby="password-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="password-h">Your password opens the key</h2>
+        <dl class="rows rows--pair">
+          <div><dt>A change</dt><dd>Wraps the key again under the new password. Kept messages stay readable.</dd></div>
+          <div><dt>A reset</dt><dd>Doesn’t know the old password, so what was kept until then opens only for connections that already had it.</dd></div>
+          <div><dt>A passkey</dt><dd>Confirms a change for an agent, but copies it no kept messages.</dd></div>
+        </dl>
+        <p><a class="link" href="/guides/account-security/#change-your-password">Read about changing your password</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--whole shot--lit">
+          <Pic
+            name="password-narrow"
+            alt="The Password section of Settings, with fields for the current and the new password"
+            width={560}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sign-in" aria-labelledby="sign-in-h">
+    <div class="wrap">
+      <div class="head">
+        <h2 id="sign-in-h">Passkeys and two-step verification</h2>
+        <p>
+          A passkey signs you in with your fingerprint, face or screen lock and can’t be phished. Two-step
+          verification asks for a 6-digit code from any authenticator app after your password.
+        </p>
+      </div>
+      <div class="pair fill">
+        <div class="shot shot--whole shot--lit">
+          <Pic
+            name="two-step-setup"
+            alt="The Set up your authenticator app dialog: a QR code, the setup key beside it, and a field for the code"
+            width={480}
+          />
+        </div>
+        <div class="shot shot--cut">
+          <Pic
+            name="signin"
+            alt="The sign-in page, with a Sign in with a passkey button under the password form"
+            width={900}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="again" class="band split-screen" aria-labelledby="again-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="again-h">Your password again before what matters</h2>
+        <p class="lead">Being signed in isn’t enough for these. Each asks for your password or a passkey:</p>
+        <ul class="rows">
+          <li>Linking, linking again and unlinking WhatsApp.</li>
+          <li>Turning two-step verification on or off, and adding or removing a passkey.</li>
+          <li>Connecting an agent, changing what it may do, and replacing its key.</li>
+        </ul>
+        <p><a class="link" href="/guides/account-security/#when-your-password-is-asked-for-again">Read when it asks</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--whole">
+          <Pic
+            name="whatsapp-link-password"
+            alt="The dialog that asks for the password before WhatsApp is linked"
+            width={440}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+</Marketing>
