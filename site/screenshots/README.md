@@ -174,3 +174,30 @@ Browser `b` starts signed out.
 | `agent-overview` | `/agents`, then open **Morning briefing**. | `region:Overview` |
 | `agent-replace-key` | The same page. | `region:Replace the key` |
 | `agent-revoke` | Press **Revoke** there and capture the confirmation. Then cancel. | `dialog` |
+
+### Pages outside the docs (browser `m`, signed in as maya)
+
+The home, AI agents, security and self-hosting pages show the app in a window, with a small card
+over it, and sections of the app narrower than the docs' shots so their text stays readable. Run
+`./browser.sh m set viewport 440 1000 2` before the cards, `./browser.sh m set viewport 560 1000 2`
+before the narrow sections, and `./browser.sh m set viewport 1200 1000 2` after them.
+`approval-card`, `approval-schedule-card` and `approval-edit-narrow` come with a 48px margin of the
+page around them: take it off each file with
+`magick <file> -shave 48x48 -define webp:lossless=true -define webp:method=6 <file>`.
+
+| Name | Set-up | Target |
+| --- | --- | --- |
+| `home-window` | `/messages`, the **Scheduled** tab. | `window` |
+| `agents-window` | `/agents`. | `window` |
+| `settings-window` | `/settings`. | `window` |
+| `whatsapp-window` | Open `/__demo/whatsapp/connected`, then `/whatsapp`. | `window` |
+| `link-password-window` | Open `/__demo/whatsapp/not_linked`, then `/whatsapp`. **Link with QR code**, type the password and click away from the field. Press Escape and open `/__demo/whatsapp/connected` afterwards. | `window` |
+| `approval-card` | At 440 wide, `/agents`. | `article:first-of-type` |
+| `approval-schedule-card` | The same page. | `article:last-of-type` |
+| `passkeys-card` | At 440 wide, `/settings`. | `region:Passkeys` |
+| `connect-app-narrow` | At 560 wide, `/agents`. | `region:Connect an app that signs in` |
+| `presets-narrow` | At 560 wide, `/agents/new`, with `Cursor` typed as the name. | `region:What it may do` |
+| `chats-narrow` | The same page: **Only selected chats**, add **Product Team** under **Add a chat**, set it to **Yes**, 5 a day, note `Work chat. Keep it short.`. | `region:Chats` |
+| `approval-edit-narrow` | At 560 wide, `/agents`, **Edit** on the request to **Sam Taylor**. Press **Undo edits** afterwards. | `article:first-of-type` |
+| `password-narrow` | At 560 wide, `/settings`. | `region:Password` |
+| `about-narrow` | The same page. | `region:About` |
