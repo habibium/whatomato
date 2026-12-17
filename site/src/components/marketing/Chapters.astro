@@ -10,7 +10,7 @@ interface Props {
 const { id, heading, steps } = Astro.props
 ---
 
-<section id={id} class="chapters" aria-labelledby={`${id}-h`} data-moment="pinned-chapters">
+<section id={id} class="chapters" aria-labelledby={`${id}-h`} data-moment="pinned-chapters" data-screen="free">
   <div class="wrap chapters__grid">
       <div class="chapters__text">
         <h2 id={`${id}-h`}>{heading}</h2>
@@ -25,7 +25,7 @@ const { id, heading, steps } = Astro.props
                   {step.title}
                 </h3>
                 <p>{step.text}</p>
-                <div class="chapters__inline shot shot--whole shot--lit">
+                <div class="chapters__inline shot frame shot--whole shot--lit">
                   <Pic name={step.shot} alt={step.alt} width={560} />
                 </div>
               </li>
@@ -33,7 +33,7 @@ const { id, heading, steps } = Astro.props
           }
         </ol>
       </div>
-      <div class="chapters__frame shot shot--lit">
+      <div class="chapters__frame shot frame shot--lit">
         {
           steps.map((step, index) => (
             <div class="chapters__pic shot--whole" data-pic={index}>
@@ -166,6 +166,14 @@ const { id, heading, steps } = Astro.props
       display: block;
       height: 360px;
       margin-top: 20px;
+    }
+  }
+  @media (max-width: 639px) {
+    .chapters {
+      --hm: 2;
+    }
+    .chapters__inline {
+      height: 280px;
     }
   }
 </style>

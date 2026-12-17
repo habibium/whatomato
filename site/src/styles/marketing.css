@@ -696,11 +696,19 @@ footer.closing > .wrap {
   height: 100%;
 }
 
+/* Under 1280 a section grows past its screens rather than overlap the next; its .wrap still fills it */
 @media (max-width: 1279px) {
   main > section:not(.hero),
   footer.closing {
+    display: flex;
+    flex-direction: column;
     height: auto;
     min-height: calc(var(--h, 1) * 100svh);
+  }
+  main > section:not(.hero) > .wrap,
+  footer.closing > .wrap {
+    flex: 1 0 auto;
+    height: auto;
   }
 }
 
@@ -1362,5 +1370,12 @@ strong {
     font-size: 13px;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+  }
+}
+
+/* Stacked on a phone, these hold two screens of content */
+@media (max-width: 639px) {
+  .two-on-phone {
+    --hm: 2;
   }
 }
