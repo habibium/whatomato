@@ -11,7 +11,7 @@ interface Props {
 const { id, text, moment, mono = false } = Astro.props
 ---
 
-<section id={id} class="statement" aria-labelledby={`${id}-h`} data-scroll-moment={moment} data-statement={moment}>
+<section id={id} class="statement" aria-labelledby={`${id}-h`} data-moment={moment}>
   <div class="wrap">
     <h2 id={`${id}-h`} class:list={['statement__text', { 'statement__text--mono': mono }]} data-statement-text>
       {text}
@@ -33,6 +33,10 @@ const { id, text, moment, mono = false } = Astro.props
 </section>
 
 <style>
+  /* Scattered letters start outside the line; the section keeps them off the page's edges */
+  .statement {
+    overflow: clip;
+  }
   .statement > .wrap {
     gap: var(--head-gap);
   }
@@ -68,6 +72,9 @@ const { id, text, moment, mono = false } = Astro.props
     position: absolute;
     width: 0;
   }
+  .statement__text :global(.word) {
+    white-space: nowrap;
+  }
   .statement__text :global(.letter) {
     display: inline-block;
     will-change: transform;
@@ -80,88 +87,4 @@ const { id, text, moment, mono = false } = Astro.props
   }
 </style>
 
-<script>
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-
-  function assemble(section: HTMLElement, heading: HTMLElement) {
-    const text = heading.textContent?.trim() ?? ''
-    heading.setAttribute('aria-label', text)
-    heading.textContent = ''
-    const letters: HTMLElement[] = []
-    // Fixed offsets, so every visit scatters the letters the same way
-    let seed = 11
-    const random = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280) * 2 - 1
-    for (const word of text.split(' ')) {
-      const group = document.createElement('span')
-      group.style.whiteSpace = 'nowrap'
-      group.setAttribute('aria-hidden', 'true')
-      for (const char of word) {
-        const letter = document.createElement('span')
-        letter.className = 'letter'
-        letter.textContent = char
-        letter.dataset.dx = String(random() * 160)
-        letter.dataset.dy = String(80 + random() * 120)
-        letter.dataset.r = String(random() * 40)
-        group.append(letter)
-        letters.push(letter)
-      }
-      heading.append(group, ' ')
-    }
-
-    function update() {
-      const rect = section.getBoundingClientRect()
-      // 0 as the section's top enters at the foot of the screen, 1 when it reaches the middle
-      const progress = Math.min(Math.max((innerHeight - rect.top) / (innerHeight * 0.5), 0), 1)
-      const count = letters.length
-      letters.forEach((letter, index) => {
-        const start = (index / count) * 0.5
-        const t = Math.min(Math.max((progress - start) / 0.5, 0), 1)
-        const left = 1 - t * (2 - t)
-        const dx = Number(letter.dataset.dx) * left
-        const dy = Number(letter.dataset.dy) * left
-        const r = Number(letter.dataset.r) * left
-        letter.style.transform = left ? `translate(${dx}px, ${dy}px) rotate(${r}deg)` : ''
-        letter.style.opacity = String(0.15 + 0.85 * t)
-      })
-    }
-
-    addEventListener('scroll', update, { passive: true })
-    addEventListener('resize', update)
-    update()
-  }
-
-  function liquid(section: HTMLElement, heading: HTMLElement) {
-    if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return
-    const map = section.querySelector('feDisplacementMap')
-    const filter = section.querySelector('filter')
-    if (!map || !filter) return
-    let strength = 0
-    let frame = 0
-
-    function settle() {
-      strength *= 0.86
-      if (strength < 0.4) {
-        strength = 0
-        heading.style.filter = ''
-        frame = 0
-        return
-      }
-      map?.setAttribute('scale', strength.toFixed(1))
-      frame = requestAnimationFrame(settle)
-    }
-
-    heading.addEventListener('pointermove', (event) => {
-      strength = Math.min(strength + Math.hypot(event.movementX, event.movementY) * 0.6, 26)
-      heading.style.filter = `url(#${filter.id})`
-      if (!frame) frame = requestAnimationFrame(settle)
-    })
-  }
-
-  for (const section of document.querySelectorAll<HTMLElement>('[data-statement]')) {
-    const heading = section.querySelector<HTMLElement>('[data-statement-text]')
-    if (!heading || reduced) continue
-    if (section.dataset.statement === 'letters-assemble') assemble(section, heading)
-    else liquid(section, heading)
-    section.setAttribute('data-moment-mounted', '')
-  }
-</script>
+<script is:inline type="module" src={`/moments/${moment}/moment.js`}></script>

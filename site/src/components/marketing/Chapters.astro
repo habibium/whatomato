@@ -10,9 +10,8 @@ interface Props {
 const { id, heading, steps } = Astro.props
 ---
 
-<section id={id} class="chapters" aria-labelledby={`${id}-h`} data-scroll-moment="pinned-chapters" data-chapters>
-  <div class="chapters__pin">
-    <div class="wrap chapters__grid">
+<section id={id} class="chapters" aria-labelledby={`${id}-h`} data-moment="pinned-chapters">
+  <div class="wrap chapters__grid">
       <div class="chapters__text">
         <h2 id={`${id}-h`}>{heading}</h2>
         <ol class="chapters__steps">
@@ -43,7 +42,6 @@ const { id, heading, steps } = Astro.props
           ))
         }
       </div>
-    </div>
   </div>
 </section>
 
@@ -52,18 +50,17 @@ const { id, heading, steps } = Astro.props
     --h: 2;
     padding: 0;
   }
-  .chapters__pin {
+  /* The one .wrap holds still for the section's second screen while the steps change */
+  .chapters__grid {
+    display: grid;
+    gap: var(--gutter);
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     height: 100vh;
     height: 100svh;
     padding: var(--padt) 0 var(--padb);
     position: sticky;
     top: 0;
-  }
-  .chapters__grid {
-    display: grid;
-    gap: var(--gutter);
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    height: 100%;
+    z-index: 1;
   }
   .chapters__text {
     display: flex;
@@ -143,9 +140,6 @@ const { id, heading, steps } = Astro.props
   [data-running] .chapters__pic[data-on] {
     opacity: 1;
   }
-  [data-running] .chapters__step:not([data-on]) p {
-    color: var(--muted);
-  }
   [data-running] .chapters__step[data-on] .chapters__num {
     background: var(--tomato);
     border-color: var(--tomato);
@@ -157,7 +151,7 @@ const { id, heading, steps } = Astro.props
       height: auto;
       padding: var(--padt) 0 var(--padb);
     }
-    .chapters__pin {
+    .chapters__grid {
       height: auto;
       padding: 0;
       position: static;
@@ -176,42 +170,4 @@ const { id, heading, steps } = Astro.props
   }
 </style>
 
-<script>
-  const wide = matchMedia('(min-width: 1024px) and (min-height: 700px)')
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-
-  for (const section of document.querySelectorAll<HTMLElement>('[data-chapters]')) {
-    const steps = [...section.querySelectorAll<HTMLElement>('[data-step]')]
-    const pics = [...section.querySelectorAll<HTMLElement>('[data-pic]')]
-    let current = -1
-
-    function show(index: number) {
-      if (index === current) return
-      current = index
-      steps.forEach((step, i) => step.toggleAttribute('data-on', i === index))
-      pics.forEach((pic, i) => pic.toggleAttribute('data-on', i === index))
-    }
-
-    function update() {
-      const rect = section.getBoundingClientRect()
-      const run = rect.height - innerHeight
-      const progress = run > 0 ? Math.min(Math.max(-rect.top / run, 0), 0.999) : 0
-      show(Math.floor(progress * steps.length))
-    }
-
-    function start() {
-      if (!wide.matches || reduced.matches) {
-        section.removeAttribute('data-running')
-        removeEventListener('scroll', update)
-        return
-      }
-      section.setAttribute('data-running', '')
-      section.setAttribute('data-moment-mounted', '')
-      addEventListener('scroll', update, { passive: true })
-      update()
-    }
-
-    start()
-    wide.addEventListener('change', start)
-  }
-</script>
+<script is:inline type="module" src="/moments/pinned-chapters/moment.js"></script>
