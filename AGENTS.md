@@ -12,6 +12,9 @@ its layout and deployment.
 
 - Pages are Markdown in `site/src/content/docs`, and the sidebar is listed by hand in
   `site/astro.config.mjs`. A new page needs an entry there.
+- The home page and the pages about agents, security and self-hosting are Astro pages in
+  `site/src/pages`, outside Starlight, styled by `site/src/styles/marketing.css`. They take only
+  claims the docs or the code back, and every section shows a picture of the app from the demo.
 - Use `.md`. Use `.mdx` only for a page that needs a component (`Steps`, `Tabs`, `Screenshot`), and
   keep `{{variables}}` inside code there, since MDX reads a bare `{` as an expression.
 - A picture of the app is `<Screenshot name="..." alt="..." />`, which shows the light or dark file
