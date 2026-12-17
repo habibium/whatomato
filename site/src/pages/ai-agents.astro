@@ -1,0 +1,183 @@
+---
+import Chapters from '../components/marketing/Chapters.astro'
+import Pic from '../components/marketing/Pic.astro'
+import Marketing from '../layouts/Marketing.astro'
+import { APP_URL } from '../consts.mjs'
+
+const arrow =
+  '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+
+const steps = [
+  {
+    title: 'Connect the app',
+    text: 'Claude and ChatGPT sign in through your browser. Codex, Cursor and any other MCP client take an access key.',
+    shot: 'connect-app-narrow',
+    alt: 'The Connect an app that signs in section of the Agents page, with a tab for each app and the address to give it',
+  },
+  {
+    title: 'Choose what it may do',
+    text: 'Start from a preset, then give each chat its own rule, a daily limit and a note the agent reads.',
+    shot: 'chats-narrow',
+    alt: 'The Chats section of a new connection, with one group set to Yes, a limit of 5 a day and a note',
+  },
+  {
+    title: 'Approve what it sends',
+    text: 'A message waits on the Agents page with its whole text. Approve it, edit it first, or reject it.',
+    shot: 'approval-edit-narrow',
+    alt: 'A request being edited before it is approved, with Reject, Undo edits and Approve buttons',
+  },
+]
+
+const cli = `curl -fsSL https://docs.whatomato.habibium.com/install.sh | sh
+whatomato login
+whatomato chats find Sam
+whatomato send --type contact --recipient +447700900193 \\
+  --body "Stand-up moves to 10 today"
+whatomato approvals list
+whatomato skill install --for claude`
+---
+
+<Marketing
+  title="Whatomato for AI agents: WhatsApp over MCP, with your approval"
+  description="Connect Claude, ChatGPT, Codex or Cursor to your WhatsApp over MCP or the whatomato command, with a rule for each chat and your approval before each message by default."
+  close={{
+    heading: 'Your first agent connection',
+    text: 'Open <strong>Agents</strong>, choose <strong>New connection</strong>, and keep <strong>Ask before sending</strong> until you have seen what the agent writes.',
+  }}
+>
+  <section class="hero" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero__text">
+        <h1 id="hero-h">A WhatsApp MCP server with a rule for each chat</h1>
+        <p class="hero__lead">
+          Let Claude, ChatGPT, Codex or Cursor find chats, send and schedule from your number. Every message
+          waits for your approval until you decide otherwise.
+        </p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href={APP_URL}>
+            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+          </a>
+          <a class="btn btn--secondary" href="/agents/connect/">Read how to connect</a>
+        </div>
+        <p class="hero__fact">Up to 20 connections an account, each with its own key and its own rules.</p>
+      </div>
+      <div class="hero__art">
+        <div class="hero__window">
+          <Pic
+            name="agents-window"
+            alt="The Agents page of Whatomato with three requests waiting for approval"
+            width={1200}
+            eager
+          />
+        </div>
+        <div class="hero__card">
+          <Pic
+            name="approval-schedule-card"
+            alt="A request from Claude to schedule a message to Olivia Bennett, with Reject, Edit and Approve buttons"
+            width={456}
+            eager
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <Chapters id="steps" heading="From a new connection to an approved message" steps={steps} />
+
+  <section id="presets" class="split-screen" aria-labelledby="presets-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="presets-h">Presets for what a connection may do</h2>
+        <dl class="rows rows--pair">
+          <div><dt>Ask before sending</dt><dd>Every message waits for you. The default.</dd></div>
+          <div><dt>View only</dt><dd>Finds chats and reads its own history. Can’t send.</dd></div>
+          <div><dt>Send without asking</dt><dd>Up to 20 messages a day in each chat.</dd></div>
+          <div><dt>Full access</dt><dd>Sends without asking, to anyone, and changes all your scheduled messages.</dd></div>
+        </dl>
+        <p><a class="link" href="/agents/permissions/">Read about permissions</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--whole shot--lit">
+          <Pic
+            name="presets-narrow"
+            alt="The What it may do choices: Ask before sending, View only, Send without asking, Full access and Custom"
+            width={620}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="reading" class="band split-screen" aria-labelledby="reading-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="reading-h">Reading chats, on your own instance</h2>
+        <p class="lead">
+          With reading turned on, an agent can read and search the chats you tick, reply to a message and
+          tag people in a group.
+        </p>
+        <ul class="rows">
+          <li>It sees the last 7 days unless you allow more.</li>
+          <li>Reading sends no read receipt and marks nothing as read on your phone.</li>
+          <li>I keep reading off on the hosted instance for now.</li>
+        </ul>
+        <p><a class="link" href="/agents/reading-chats/">Read about reading chats</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--cut">
+          <Pic
+            name="agent-reading"
+            alt="A chat rule with Read ticked, How far back it may read, and the switches for pictures and files"
+            width={640}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="cli" class="split-screen" aria-labelledby="cli-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="cli-h">The whatomato command</h2>
+        <p class="lead">
+          The same actions from a terminal or a script, for Linux, macOS and Windows. It signs in as you with
+          a code, or takes an access key.
+        </p>
+        <dl class="rows rows--pair">
+          <div><dt>Exit code 4</dt><dd>Nothing was sent: it waits for your approval, and the link is printed.</dd></div>
+          <div><dt>A skill</dt><dd>Tells Claude Code, Codex or Antigravity how to call it.</dd></div>
+        </dl>
+        <p><a class="link" href="/agents/cli/">Read about the command line</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot terminal">
+          <pre aria-label="Commands to install whatomato, sign in, find a chat, send to it and list the requests that wait"><code>{cli}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="limits" class="split-screen" aria-labelledby="limits-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="limits-h">Limits no permission lifts</h2>
+        <dl class="rows rows--pair">
+          <div><dt>200 messages</dt><dd>In 24 hours for each connection, counting requests that wait.</dd></div>
+          <div><dt>50 scheduled</dt><dd>Messages one connection holds, none repeating more than hourly.</dd></div>
+          <div><dt>24 hours</dt><dd>Until a request nobody answers expires.</dd></div>
+          <div><dt>Never</dt><dd>Approves its own requests or changes its own permissions.</dd></div>
+        </dl>
+        <p><a class="link" href="/agents/safety/">Read about staying safe</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--cut shot--lit">
+          <Pic
+            name="agent-activity"
+            alt="The activity log: every call each agent made, with the chat it named and the outcome"
+            width={760}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+</Marketing>
