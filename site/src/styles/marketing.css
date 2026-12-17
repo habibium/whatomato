@@ -1373,16 +1373,15 @@ strong {
   }
 }
 
-/* A phone keeps one screen's worth: the first of a pair of pictures, and the cards without theirs */
+/* A phone keeps the first of a pair of pictures, and shorter ones inside cards */
 @media (max-width: 639px) {
-  .pair--phone-one > :nth-child(2),
-  .sheet-card .shot {
+  .pair--phone-one > :nth-child(2) {
     display: none;
   }
   .pair--phone-one > .shot {
     height: 320px;
   }
-  .sheet-card .code {
-    min-height: 0;
+  .sheet-card .shot {
+    height: 220px;
   }
 }
