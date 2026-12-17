@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.10.0] - 2026-12-17
+
+### Features
+
+- Add a script to install the CLI (af2ca7f)
+- Wait for the next message in a chat (5c4fd59)
+- **cli:** Wait for the next message (334a306)
+- Seal kept messages to each reading connection (4561e73)
+- Seal kept messages to an owner key (fe5195c)
+- Ask for the password when copying kept messages (1d233b8)
+
+### Bug Fixes
+
+- Wait for a message in the order it was kept (e25cc85)
+- Limit wrong passwords on a password change and rewrap the owner key in its transaction (0155055)
+
+### Documentation
+
+- Describe installing the CLI from a release (b15ff77)
+- Waiting for the next message in a chat (daeaed1)
+- A wait follows when a message was kept (0d77276)
+- Kept messages are sealed to each connection (c93ef54)
+- Say who can open kept messages (d2d6ffc)
+
+### Maintenance
+
+- Publish prebuilt CLI binaries on release (054561c)
+
 ## [0.9.1] - 2026-12-13
 
 ### Bug Fixes
