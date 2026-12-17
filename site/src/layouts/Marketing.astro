@@ -10,7 +10,7 @@ interface Props {
   /** The browser tab's title, which also leads the share preview */
   title: string
   description: string
-  /** The close at the foot of the page */
+  /** The close at the foot of the page; its text may hold <strong> for the app's labels */
   close: { heading: string; text: string }
 }
 
@@ -206,7 +206,7 @@ const github =
       <div class="wrap">
         <div class="close">
           <h2>{close.heading}</h2>
-          <p>{close.text}</p>
+          <p set:html={close.text} />
           <a class="btn btn--primary btn--xl" href={APP_URL}>
             Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
           </a>

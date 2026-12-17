@@ -1,0 +1,169 @@
+---
+import Pic from '../components/marketing/Pic.astro'
+import Statement from '../components/marketing/Statement.astro'
+import Marketing from '../layouts/Marketing.astro'
+import { APP_URL, SOURCE_URL } from '../consts.mjs'
+
+const arrow =
+  '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+
+const env = `services:
+  whatomato:
+    image: ghcr.io/habibium/whatomato:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://whatomato:\${POSTGRES_PASSWORD}@db:5432/whatomato
+      APP_URL: https://whatomato.example.com
+      ENCRYPTION_KEY: \${ENCRYPTION_KEY}
+      SMTP_URL: \${SMTP_URL}
+      EMAIL_FROM: Whatomato <no-reply@example.com>
+    ports:
+      - "127.0.0.1:8000:8000"
+    stop_grace_period: 30s
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: whatomato
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
+      POSTGRES_DB: whatomato
+    volumes:
+      - db:/var/lib/postgresql`
+
+const compose = `services:
+  whatomato:
+    image: ghcr.io/habibium/whatomato:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://whatomato:…@db:5432/whatomato
+      APP_URL: https://whatomato.example.com
+      ENCRYPTION_KEY: \${ENCRYPTION_KEY}
+  db:
+    image: postgres:18-alpine`
+
+---
+
+<Marketing
+  title="Self-host Whatomato: one Docker image and Postgres"
+  description="Run Whatomato on your own server with Docker Compose and a Postgres database: what you need, how it compares with my hosted instance, and where the source is. Free software under the AGPL."
+  close={{
+    heading: 'Try it before you host it',
+    text: 'My instance runs the same image. Link your number there, schedule a few messages, and move to your own server when you know it does what you need.',
+  }}
+>
+  <section class="hero" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero__text">
+        <h1 id="hero-h">An open-source WhatsApp scheduler you host</h1>
+        <p class="hero__lead">
+          Whatomato ships as one Docker image that needs a Postgres database. Your contacts, schedules and
+          agent keys stay on a server you run, and the code is free under the AGPL.
+        </p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href={APP_URL}>
+            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+          </a>
+          <a class="btn btn--secondary" href="/self-hosting/quickstart/">Read the Compose guide</a>
+        </div>
+        <p class="hero__fact">The image is ghcr.io/habibium/whatomato, built for linux/amd64.</p>
+      </div>
+      <div class="hero__art">
+        <div class="hero__window">
+          <Pic
+            name="whatsapp-window"
+            alt="The WhatsApp page of Whatomato: the linked number, a test message, message history and the groups the number is in"
+            width={1200}
+            eager
+          />
+        </div>
+        <div class="hero__card hero__card--code">
+          <pre aria-label="The start of compose.yaml"><code>{compose}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <Statement id="start" text="docker compose up -d" moment="liquid-type" mono>
+    <p>
+      The server applies its database migrations as it starts, and reports healthy once
+      <code>/api/health</code> answers, the database included.
+    </p>
+    <p>
+      An upgrade is <code>docker compose pull</code> and the same command again. Migrations only go forward,
+      so an older image won’t start on a newer database.
+    </p>
+  </Statement>
+
+  <section id="needs" class="split-screen" aria-labelledby="needs-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="needs-h">What a server needs</h2>
+        <dl class="rows rows--pair">
+          <div><dt>Docker</dt><dd>With Compose. The file in the guide brings its own Postgres.</dd></div>
+          <div><dt>A domain</dt><dd>Served over HTTPS by a proxy in front, such as Caddy.</dd></div>
+          <div><dt>SMTP</dt><dd>For sign-up and security emails. With an https address it won’t start without one.</dd></div>
+          <div><dt>A safe place</dt><dd>For ENCRYPTION_KEY, apart from your database backups.</dd></div>
+        </dl>
+        <p><a class="link" href="/self-hosting/configuration/">Read the configuration</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot terminal">
+          <pre aria-label="compose.yaml from the Docker Compose guide"><code>{env}</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare" aria-labelledby="compare-h">
+    <div class="wrap">
+      <div class="head">
+        <h2 id="compare-h">My instance or yours</h2>
+        <p>Both run the same image. What differs is who runs it and two switches.</p>
+      </div>
+      <table class="compare">
+        <thead>
+          <tr><th scope="col"></th><th scope="col">whatomato.habibium.com</th><th scope="col">Your own server</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Address</th><td>whatomato.habibium.com</td><td>Your own domain, over HTTPS</td></tr>
+          <tr><th scope="row">Who runs it</th><td>I do</td><td>You do, and <code>latest</code> follows the stable releases</td></tr>
+          <tr><th scope="row">Emails</th><td>Sent for you</td><td>Through your SMTP server</td></tr>
+          <tr><th scope="row">Agents reading chats</th><td>Off for now</td><td>Off until you set AGENT_READING=on</td></tr>
+          <tr><th scope="row">Agent access</th><td>On</td><td>On, or off for everyone with AGENT_ACCESS=off</td></tr>
+          <tr><th scope="row">Sign-up</th><td>Open</td><td>Open to anyone who reaches it, so limit it at the proxy</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="source" class="band split-screen" aria-labelledby="source-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="source-h">The source, under the AGPL</h2>
+        <p class="lead">
+          One Rust process holds the WhatsApp connections, runs the scheduler and serves the web app. You can
+          read it, run it, change it and share it.
+        </p>
+        <ul class="rows">
+          <li>A modified version run as a service must offer its users its source.</li>
+          <li>Every instance links to its source from <strong>Settings</strong>, under <strong>About</strong>.</li>
+          <li>For AI apps on one computer and no server, there is <a class="link" href="/agents/whatsapp-mcp/">whatsapp-mcp</a>.</li>
+        </ul>
+        <p><a class="link" href={SOURCE_URL}>Read the source on GitHub</a></p>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--whole">
+          <Pic
+            name="about-narrow"
+            alt="The About section of Settings: the version, a link to the source code on GitHub and a link to the docs"
+            width={560}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
+</Marketing>
