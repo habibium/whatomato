@@ -1305,14 +1305,14 @@ strong {
 /* Two columns compared row by row, a hairline under each */
 .compare {
   border-collapse: collapse;
-  font-size: 17px;
+  font-size: 15px;
   width: 100%;
 }
 
 .compare th,
 .compare td {
   border-bottom: 1px solid var(--line);
-  padding: 18px 24px 18px 0;
+  padding: 12px 16px 12px 0;
   text-align: start;
   vertical-align: top;
 }
@@ -1326,12 +1326,12 @@ strong {
 
 .compare tbody th {
   font-weight: 500;
-  width: 26%;
+  width: 32%;
 }
 
 .compare td {
   color: var(--soft);
-  width: 37%;
+  width: 34%;
 }
 
 @media (max-width: 639px) {
@@ -1342,9 +1342,6 @@ strong {
   .compare td {
     padding-inline-end: 12px;
   }
-  .compare tbody th {
-    width: 30%;
-  }
 }
 
 .faq--one {
@@ -1353,8 +1350,17 @@ strong {
 }
 
 /* A link on a line of its own is a tap target, not running text */
-p > .link:only-child {
+.more > .link {
   align-items: center;
   display: inline-flex;
   min-height: 44px;
+}
+
+@media (max-width: 639px) {
+  .terminal pre,
+  .hero__card--code pre {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
 }
