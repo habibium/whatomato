@@ -18,36 +18,38 @@ const arrow =
 >
   <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero__text">
-        <h1 id="hero-h">Security for an app that sends as you</h1>
-        <p class="hero__lead">
-          Whoever gets into your Whatomato account can message people from your number. So the messages it
-          keeps are sealed to your password, and a passkey or an authenticator code can guard the sign-in.
-        </p>
-        <div class="btn-row">
-          <a class="btn btn--primary" href={APP_URL}>
-            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-          </a>
-          <a class="btn btn--secondary" href="/guides/account-security/">Read about account security</a>
+      <div class="hero-text hero__grid">
+        <div class="hero__text">
+          <h1 id="hero-h">Security for an app that sends as you</h1>
+          <p class="hero__lead">
+            Whoever gets into your Whatomato account can message people from your number. So the messages it
+            keeps are sealed to your password, and a passkey or an authenticator code can guard the sign-in.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href={APP_URL}>
+              Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+            </a>
+            <a class="btn btn--secondary" href="/guides/account-security/">Read about account security</a>
+          </div>
+          <p class="hero__fact">Your key is wrapped under one that Argon2id derives from your password.</p>
         </div>
-        <p class="hero__fact">Your key is wrapped under one that Argon2id derives from your password.</p>
-      </div>
-      <div class="hero__art">
-        <div class="hero__window">
-          <Pic
-            name="settings-window"
-            alt="The Settings page of Whatomato: the account, the password and two-step verification"
-            width={1200}
-            eager
-          />
-        </div>
-        <div class="hero__card">
-          <Pic
-            name="passkeys-card"
-            alt="The Passkeys section of Settings, with an Add a passkey button"
-            width={456}
-            eager
-          />
+        <div class="hero__art">
+          <div class="hero__window">
+            <Pic
+              name="settings-window"
+              alt="The Settings page of Whatomato: the account, the password and two-step verification"
+              width={1200}
+              eager
+            />
+          </div>
+          <div class="hero__card">
+            <Pic
+              name="passkeys-card"
+              alt="The Passkeys section of Settings, with an Add a passkey button"
+              width={456}
+              eager
+            />
+          </div>
         </div>
       </div>
     </div>

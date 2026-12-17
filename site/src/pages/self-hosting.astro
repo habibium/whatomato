@@ -57,31 +57,33 @@ const compose = `services:
 >
   <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero__text">
-        <h1 id="hero-h">An open-source WhatsApp scheduler you host</h1>
-        <p class="hero__lead">
-          Whatomato ships as one Docker image that needs a Postgres database. Your contacts, schedules and
-          agent keys stay on a server you run, and the code is free under the AGPL.
-        </p>
-        <div class="btn-row">
-          <a class="btn btn--primary" href={APP_URL}>
-            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-          </a>
-          <a class="btn btn--secondary" href="/self-hosting/quickstart/">Read the Compose guide</a>
+      <div class="hero-text hero__grid">
+        <div class="hero__text">
+          <h1 id="hero-h">An open-source WhatsApp scheduler you host</h1>
+          <p class="hero__lead">
+            Whatomato ships as one Docker image that needs a Postgres database. Your contacts, schedules and
+            agent keys stay on a server you run, and the code is free under the AGPL.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href={APP_URL}>
+              Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+            </a>
+            <a class="btn btn--secondary" href="/self-hosting/quickstart/">Read the Compose guide</a>
+          </div>
+          <p class="hero__fact">The image is ghcr.io/habibium/whatomato, built for linux/amd64.</p>
         </div>
-        <p class="hero__fact">The image is ghcr.io/habibium/whatomato, built for linux/amd64.</p>
-      </div>
-      <div class="hero__art">
-        <div class="hero__window">
-          <Pic
-            name="whatsapp-window"
-            alt="The WhatsApp page of Whatomato: the linked number, a test message, message history and the groups the number is in"
-            width={1200}
-            eager
-          />
-        </div>
-        <div class="hero__card hero__card--code">
-          <pre aria-label="The start of compose.yaml"><code>{compose}</code></pre>
+        <div class="hero__art">
+          <div class="hero__window">
+            <Pic
+              name="whatsapp-window"
+              alt="The WhatsApp page of Whatomato: the linked number, a test message, message history and the groups the number is in"
+              width={1200}
+              eager
+            />
+          </div>
+          <div class="hero__card hero__card--code">
+            <pre aria-label="The start of compose.yaml"><code>{compose}</code></pre>
+          </div>
         </div>
       </div>
     </div>

@@ -47,36 +47,38 @@ whatomato skill install --for claude`
 >
   <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero__text">
-        <h1 id="hero-h">A WhatsApp MCP server with a rule for each chat</h1>
-        <p class="hero__lead">
-          Let Claude, ChatGPT, Codex or Cursor find chats, send and schedule from your number. Every message
-          waits for your approval until you decide otherwise.
-        </p>
-        <div class="btn-row">
-          <a class="btn btn--primary" href={APP_URL}>
-            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-          </a>
-          <a class="btn btn--secondary" href="/agents/connect/">Read how to connect</a>
+      <div class="hero-text hero__grid">
+        <div class="hero__text">
+          <h1 id="hero-h">A WhatsApp MCP server with a rule for each chat</h1>
+          <p class="hero__lead">
+            Let Claude, ChatGPT, Codex or Cursor find chats, send and schedule from your number. Every message
+            waits for your approval until you decide otherwise.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href={APP_URL}>
+              Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+            </a>
+            <a class="btn btn--secondary" href="/agents/connect/">Read how to connect</a>
+          </div>
+          <p class="hero__fact">Up to 20 connections an account, each with its own key and its own rules.</p>
         </div>
-        <p class="hero__fact">Up to 20 connections an account, each with its own key and its own rules.</p>
-      </div>
-      <div class="hero__art">
-        <div class="hero__window">
-          <Pic
-            name="agents-window"
-            alt="The Agents page of Whatomato with three requests waiting for approval"
-            width={1200}
-            eager
-          />
-        </div>
-        <div class="hero__card">
-          <Pic
-            name="approval-schedule-card"
-            alt="A request from Claude to schedule a message to Olivia Bennett, with Reject, Edit and Approve buttons"
-            width={456}
-            eager
-          />
+        <div class="hero__art">
+          <div class="hero__window">
+            <Pic
+              name="agents-window"
+              alt="The Agents page of Whatomato with three requests waiting for approval"
+              width={1200}
+              eager
+            />
+          </div>
+          <div class="hero__card">
+            <Pic
+              name="approval-schedule-card"
+              alt="A request from Claude to schedule a message to Olivia Bennett, with Reject, Edit and Approve buttons"
+              width={456}
+              eager
+            />
+          </div>
         </div>
       </div>
     </div>

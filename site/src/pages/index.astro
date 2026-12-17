@@ -7,17 +7,10 @@ import { APP_URL } from '../consts.mjs'
 const arrow =
   '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
 
-const compose = `services:
-  whatomato:
-    image: ghcr.io/habibium/whatomato:latest
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://whatomato:\${POSTGRES_PASSWORD}@db:5432/whatomato
-      APP_URL: https://whatomato.example.com
-      ENCRYPTION_KEY: \${ENCRYPTION_KEY}
-      SMTP_URL: \${SMTP_URL}
-  db:
-    image: postgres:18-alpine`
+const commands = `docker compose up -d
+docker compose ps
+docker compose logs whatomato
+docker compose pull`
 
 // As the app writes them in the Repeats column of Messages
 const repeats = [
@@ -42,39 +35,41 @@ const repeats = [
 >
   <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero__text">
-        <h1 id="hero-h">A WhatsApp scheduler for your own number</h1>
-        <p class="hero__lead">
-          Whatomato links to your WhatsApp as a linked device and sends at the times you set: once, every
-          weekday, or 45 minutes before sunset, with your phone asleep.
-        </p>
-        <div class="btn-row">
-          <a class="btn btn--primary" href={APP_URL}>
-            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-          </a>
-          <a class="btn btn--secondary" href="/start/quickstart/">Read the quickstart</a>
+      <div class="hero-text hero__grid">
+        <div class="hero__text">
+          <h1 id="hero-h">A WhatsApp scheduler for your own number</h1>
+          <p class="hero__lead">
+            Whatomato links to your WhatsApp as a linked device and sends at the times you set: once, every
+            weekday, or 45 minutes before sunset, with your phone asleep.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href={APP_URL}>
+              Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
+            </a>
+            <a class="btn btn--secondary" href="/start/quickstart/">Read the quickstart</a>
+          </div>
+          <p class="hero__fact">
+            Open source under the AGPL. It sends at most one message every 3 seconds, at a pace a person
+            could keep.
+          </p>
         </div>
-        <p class="hero__fact">
-          Open source under the AGPL. It sends at most one message every 3 seconds, at a pace a person
-          could keep.
-        </p>
-      </div>
-      <div class="hero__art">
-        <div class="hero__window">
-          <Pic
-            name="home-window"
-            alt="The Messages page of Whatomato: seven scheduled messages, each with who it goes to, the text, how it repeats and when it next goes out"
-            width={1200}
-            eager
-          />
-        </div>
-        <div class="hero__card">
-          <Pic
-            name="approval-card"
-            alt="A request from an agent called Morning briefing to send Sam Taylor a message, with Reject, Edit and Approve buttons"
-            width={456}
-            eager
-          />
+        <div class="hero__art">
+          <div class="hero__window">
+            <Pic
+              name="home-window"
+              alt="The Messages page of Whatomato: seven scheduled messages, each with who it goes to, the text, how it repeats and when it next goes out"
+              width={1200}
+              eager
+            />
+          </div>
+          <div class="hero__card">
+            <Pic
+              name="approval-card"
+              alt="A request from an agent called Morning briefing to send Sam Taylor a message, with Reject, Edit and Approve buttons"
+              width={456}
+              eager
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -166,10 +161,10 @@ const repeats = [
   <section id="privacy" class="split-screen" aria-labelledby="privacy-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="privacy-h">Kept messages are sealed to you</h2>
+        <h2 id="privacy-h">Message history, sealed to your password</h2>
         <p class="lead">
-          Whatomato stores no message you receive unless you let an agent read that chat. What it keeps is
-          sealed to a key that opens with your password.
+          Whatomato stores no message you receive unless an agent may read that chat or you turn on
+          <strong>Message history</strong>. What it keeps is sealed to a key that opens with your password.
         </p>
         <ul class="rows">
           <li>A database dump with the server’s encryption key can’t read them.</li>
@@ -190,10 +185,50 @@ const repeats = [
     </div>
   </section>
 
+  <section id="questions" class="split-screen" aria-labelledby="questions-h">
+    <div class="wrap split">
+      <div class="split__text">
+        <h2 id="questions-h">Questions before you link a number</h2>
+        <div class="faq faq--one">
+          <div>
+            <h3>Is this the WhatsApp Business API?</h3>
+            <p>
+              No. Whatomato links as a device of your own account through the open-source whatsapp-rust library,
+              so messages come from your number.
+            </p>
+          </div>
+          <div>
+            <h3>Can WhatsApp ban a number that uses it?</h3>
+            <p>
+              Yes. WhatsApp doesn’t allow unofficial clients, so
+              <a class="link" href="/start/whatsapp-risk/">link a number you can afford to lose</a>.
+            </p>
+          </div>
+          <div>
+            <h3>Does Whatomato need my phone on?</h3>
+            <p>No. The server holds the connection, so a message goes out at 6 in the morning with your phone asleep.</p>
+          </div>
+          <div>
+            <h3>Does Whatomato send in bulk?</h3>
+            <p>No. Each account sends at most one message every 3 seconds. It’s made for people who know you.</p>
+          </div>
+        </div>
+      </div>
+      <div class="split__media">
+        <div class="shot shot--cut shot--lit">
+          <Pic
+            name="whatsapp-connected"
+            alt="The WhatsApp page with a connected number, Pause and Unlink buttons, and the groups the number is in"
+            width={760}
+          />
+        </div>
+      </div>
+    </div>
+  </section>
   <section id="run" aria-labelledby="run-h">
     <div class="wrap">
       <div class="head">
-        <h2 id="run-h">Two ways to run it</h2>
+        <h2 id="run-h">Whatomato, hosted or on your server</h2>
         <p>The same Docker image runs both. Your WhatsApp account links the same way to either.</p>
       </div>
       <div class="pair fill">
@@ -218,61 +253,9 @@ const repeats = [
             One Docker image and a Postgres database. Your messages, keys and agents stay on a machine you
             control.
           </p>
-          <pre class="code fill" aria-label="The start of compose.yaml"><code>{compose}</code></pre>
+          <pre class="code fill" aria-label="The commands that start, check, read and upgrade an instance"><code>{commands}</code></pre>
           <p><a class="link" href="/self-hosting/">See what self-hosting takes</a></p>
         </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="questions" aria-labelledby="questions-h">
-    <div class="wrap">
-      <div class="head">
-        <h2 id="questions-h">Questions before you link a number</h2>
-      </div>
-      <div class="faq">
-        <div>
-          <h3>Is this the WhatsApp Business API?</h3>
-          <p>
-            No. Whatomato links as a device of your own account through the open-source whatsapp-rust
-            library. Messages come from your number, and your phone keeps working as usual.
-          </p>
-        </div>
-        <div>
-          <h3>Can WhatsApp ban my number?</h3>
-          <p>
-            Yes. WhatsApp doesn’t allow unofficial clients. Whatomato sends at a human pace and never sends
-            twice, but <a class="link" href="/start/whatsapp-risk/">link a number you can afford to lose</a>.
-          </p>
-        </div>
-        <div>
-          <h3>Does my phone have to stay on?</h3>
-          <p>
-            No. The server holds the connection around the clock, so a message goes out at 6 in the morning
-            with your phone asleep and no browser open.
-          </p>
-        </div>
-        <div>
-          <h3>Does it send in bulk?</h3>
-          <p>
-            No. Each account sends at most one message every 3 seconds, and a schedule can’t repeat more often
-            than once a minute. It’s made for reminders to people who know you.
-          </p>
-        </div>
-        <div>
-          <h3>Which AI apps can connect?</h3>
-          <p>
-            Claude and ChatGPT connect by signing in. Claude Code and Codex sign in or take an access key, and
-            OpenCode, Antigravity, Cursor and any other MCP client use a key.
-          </p>
-        </div>
-        <div>
-          <h3>Can I send to a group?</h3>
-          <p>
-            Yes, to any group your number is in, or to a contact by the name saved on your phone, or to any
-            number that is on WhatsApp.
-          </p>
-        </div>
       </div>
     </div>
   </section>

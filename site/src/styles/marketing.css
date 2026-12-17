@@ -28,7 +28,8 @@
   --tomato-ink: #1b1b1b;
   --stem: #2f4d05;
   --on-stem: #ffffff;
-  --on-stem-muted: #d3e0c0;
+  --on-stem-muted: #e2ebd5;
+  --focus: var(--tomato);
   --lit: color-mix(in oklab, var(--tomato) 14%, var(--bg));
   --footer: #121212;
   --shot-shadow: 0 0 0 1px #ffffff14, 0 16px 40px -12px #000000b3;
@@ -75,6 +76,7 @@
   --line-strong: #d4d4d4;
   --tint: #0000000a;
   --tomato-hover: #8fb40a;
+  --focus: var(--stem);
   --footer: #1b1b1b;
   --lit: color-mix(in oklab, var(--tomato) 18%, var(--bg));
   --shot-shadow: 0 0 0 1px #00000014, 0 16px 40px -16px #00000040;
@@ -197,7 +199,7 @@ code {
 
 :focus-visible {
   border-radius: 2px;
-  outline: 2px solid var(--tomato);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -775,9 +777,6 @@ section.split-screen > .wrap {
   .split__media {
     grid-column: 1 / -1;
   }
-  .split__media {
-    min-height: 360px;
-  }
 }
 
 /* Rows: a list closed by a hairline under each item */
@@ -869,6 +868,10 @@ section.split-screen > .wrap {
 }
 
 .hero > .wrap {
+  height: 100%;
+}
+
+.hero__grid {
   display: grid;
   gap: var(--gutter);
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -890,7 +893,7 @@ section.split-screen > .wrap {
 }
 
 .hero__fact {
-  color: var(--muted);
+  color: var(--soft);
   font-size: var(--t-small);
 }
 
@@ -911,14 +914,14 @@ section.split-screen > .wrap {
   max-width: none;
   position: absolute;
   top: 64px;
-  width: max(900px, 150%);
+  width: max(1000px, 170%);
 }
 
 .hero__card {
   border-radius: var(--r-md);
   bottom: 32px;
   box-shadow: var(--shot-shadow);
-  left: 32px;
+  left: 64px;
   position: absolute;
   width: min(340px, 62%);
   z-index: 1;
@@ -930,7 +933,7 @@ section.split-screen > .wrap {
 }
 
 @media (max-width: 1023px) {
-  .hero > .wrap {
+  .hero__grid {
     display: flex;
     flex-direction: column;
     gap: 32px;
@@ -947,6 +950,17 @@ section.split-screen > .wrap {
 }
 
 @media (max-width: 639px) {
+  .hero {
+    height: auto;
+    min-height: 100svh;
+  }
+  .hero > .wrap,
+  .hero__grid {
+    min-height: calc(100svh - var(--nav) - var(--hgap) - var(--hpadb));
+  }
+  .hero__art {
+    flex: 1 0 240px;
+  }
   .hero__text {
     gap: 16px;
   }
@@ -1012,12 +1026,13 @@ section.split-screen > .wrap {
 /* ------------------------------------------------------------ bands */
 
 .band {
+  --focus: var(--tomato);
   --ink: var(--on-stem);
   --soft: var(--on-stem-muted);
   --muted: var(--on-stem-muted);
   --line: #ffffff2b;
   --line-strong: #ffffff55;
-  --mat: #00000033;
+  --mat: #243c04;
   background: var(--stem);
   color: var(--on-stem);
 }
@@ -1076,6 +1091,7 @@ pre.code {
 /* ------------------------------------------------------------ the close and the footer */
 
 footer.closing {
+  --focus: var(--tomato);
   background: var(--footer);
   color: #ffffff;
   --ink: #ffffff;
@@ -1116,7 +1132,7 @@ footer.closing > .wrap {
 }
 
 .directory__name {
-  grid-column: 1 / span 4;
+  grid-column: 1 / span 6;
 }
 
 .directory__name .brand {
@@ -1130,10 +1146,6 @@ footer.closing > .wrap {
 
 .directory__col {
   grid-column: span 2;
-}
-
-.directory__col:first-of-type {
-  grid-column: 7 / span 2;
 }
 
 .directory h3 {
@@ -1170,15 +1182,13 @@ footer.closing > .wrap {
   .directory__name {
     grid-column: 1 / -1;
   }
-  .directory__col,
-  .directory__col:first-of-type {
+  .directory__col {
     grid-column: span 4;
   }
 }
 
 @media (max-width: 639px) {
-  .directory__col,
-  .directory__col:first-of-type {
+  .directory__col {
     grid-column: span 6;
   }
   .close .btn {
@@ -1224,18 +1234,30 @@ footer.closing > .wrap {
   min-height: 160px;
 }
 
+/* Below desktop a section grows with what it holds, so pictures take fixed heights */
 @media (max-width: 1023px) {
   .pair {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .pair > .shot {
-    height: 420px;
+  main > section .fill {
+    flex: none;
+  }
+  .pair > .shot,
+  .split__media {
+    height: 460px;
+  }
+  .sheet-card .shot {
+    height: 260px;
   }
 }
 
 @media (max-width: 639px) {
-  .pair > .shot {
-    height: 360px;
+  .pair > .shot,
+  .split__media {
+    height: 380px;
+  }
+  .sheet-card {
+    padding: 24px;
   }
 }
 
@@ -1323,4 +1345,16 @@ strong {
   .compare tbody th {
     width: 30%;
   }
+}
+
+.faq--one {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 24px;
+}
+
+/* A link on a line of its own is a tap target, not running text */
+p > .link:only-child {
+  align-items: center;
+  display: inline-flex;
+  min-height: 44px;
 }
