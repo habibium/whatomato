@@ -20,7 +20,7 @@ const arrow =
     <div class="wrap">
       <div class="hero-text hero__grid">
         <div class="hero__text">
-          <h1 id="hero-h">Security for an app that sends as you</h1>
+          <h1 id="hero-h">Security for a WhatsApp scheduler on your number</h1>
           <p class="hero__lead">
             Whoever gets into your Whatomato account can message people from your number. So the messages it
             keeps are sealed to your password, and a passkey or an authenticator code can guard the sign-in.
@@ -80,7 +80,7 @@ const arrow =
           <div><dt>Not kept</dt><dd>Pictures and files, and view-once messages.</dd></div>
           <div><dt>Deleted</dt><dd>What you delete on WhatsApp, and what falls outside the time you chose.</dd></div>
         </dl>
-        <p><a class="link" href="/agents/reading-chats/#whats-kept">Read what is kept</a></p>
+        <p class="more"><a class="link" href="/agents/reading-chats/#whats-kept">Read what is kept</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--whole shot--lit">
@@ -97,13 +97,13 @@ const arrow =
   <section id="password" class="split-screen" aria-labelledby="password-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="password-h">Your password opens the key</h2>
+        <h2 id="password-h">Whatomato’s owner key and your password</h2>
         <dl class="rows rows--pair">
           <div><dt>A change</dt><dd>Wraps the key again under the new password. Kept messages stay readable.</dd></div>
           <div><dt>A reset</dt><dd>Doesn’t know the old password, so what was kept until then opens only for connections that already had it.</dd></div>
           <div><dt>A passkey</dt><dd>Confirms a change for an agent, but copies it no kept messages.</dd></div>
         </dl>
-        <p><a class="link" href="/guides/account-security/#change-your-password">Read about changing your password</a></p>
+        <p class="more"><a class="link" href="/guides/account-security/#change-your-password">Read about changing your password</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--whole shot--lit">
@@ -148,21 +148,21 @@ const arrow =
   <section id="again" class="band split-screen" aria-labelledby="again-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="again-h">Your password again before what matters</h2>
+        <h2 id="again-h">Whatomato asks for your password again</h2>
         <p class="lead">Being signed in isn’t enough for these. Each asks for your password or a passkey:</p>
         <ul class="rows">
           <li>Linking, linking again and unlinking WhatsApp.</li>
           <li>Turning two-step verification on or off, and adding or removing a passkey.</li>
           <li>Connecting an agent, changing what it may do, and replacing its key.</li>
         </ul>
-        <p><a class="link" href="/guides/account-security/#when-your-password-is-asked-for-again">Read when it asks</a></p>
+        <p class="more"><a class="link" href="/guides/account-security/#when-your-password-is-asked-for-again">Read when it asks</a></p>
       </div>
       <div class="split__media">
-        <div class="shot shot--whole">
+        <div class="shot shot--cut">
           <Pic
-            name="whatsapp-link-password"
-            alt="The dialog that asks for the password before WhatsApp is linked"
-            width={440}
+            name="link-password-window"
+            alt="The Link with a QR code dialog over the WhatsApp page, asking for the password before linking starts"
+            width={900}
           />
         </div>
       </div>

@@ -84,19 +84,19 @@ whatomato skill install --for claude`
     </div>
   </section>
 
-  <Chapters id="steps" heading="From a new connection to an approved message" steps={steps} />
+  <Chapters id="steps" heading="Agent connections, from setup to approval" steps={steps} />
 
   <section id="presets" class="split-screen" aria-labelledby="presets-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="presets-h">Presets for what a connection may do</h2>
+        <h2 id="presets-h">Connection presets for what an agent may do</h2>
         <dl class="rows rows--pair">
           <div><dt>Ask before sending</dt><dd>Every message waits for you. The default.</dd></div>
           <div><dt>View only</dt><dd>Finds chats and reads its own history. Can’t send.</dd></div>
           <div><dt>Send without asking</dt><dd>Up to 20 messages a day in each chat.</dd></div>
           <div><dt>Full access</dt><dd>Sends without asking, to anyone, and changes all your scheduled messages.</dd></div>
         </dl>
-        <p><a class="link" href="/agents/permissions/">Read about permissions</a></p>
+        <p class="more"><a class="link" href="/agents/permissions/">Read about permissions</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--whole shot--lit">
@@ -123,7 +123,7 @@ whatomato skill install --for claude`
           <li>Reading sends no read receipt and marks nothing as read on your phone.</li>
           <li>I keep reading off on the hosted instance for now.</li>
         </ul>
-        <p><a class="link" href="/agents/reading-chats/">Read about reading chats</a></p>
+        <p class="more"><a class="link" href="/agents/reading-chats/">Read about reading chats</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--cut">
@@ -140,7 +140,7 @@ whatomato skill install --for claude`
   <section id="cli" class="split-screen" aria-labelledby="cli-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="cli-h">The whatomato command</h2>
+        <h2 id="cli-h">The Whatomato command line</h2>
         <p class="lead">
           The same actions from a terminal or a script, for Linux, macOS and Windows. It signs in as you with
           a code, or takes an access key.
@@ -149,11 +149,11 @@ whatomato skill install --for claude`
           <div><dt>Exit code 4</dt><dd>Nothing was sent: it waits for your approval, and the link is printed.</dd></div>
           <div><dt>A skill</dt><dd>Tells Claude Code, Codex or Antigravity how to call it.</dd></div>
         </dl>
-        <p><a class="link" href="/agents/cli/">Read about the command line</a></p>
+        <p class="more"><a class="link" href="/agents/cli/">Read about the command line</a></p>
       </div>
       <div class="split__media">
-        <div class="shot terminal">
-          <pre aria-label="Commands to install whatomato, sign in, find a chat, send to it and list the requests that wait"><code>{cli}</code></pre>
+        <div class="shot terminal" role="img" aria-label="Commands to install whatomato, sign in, find a contact, send to them, list the requests that wait and install the skill">
+          <pre><code>{cli}</code></pre>
         </div>
       </div>
     </div>
@@ -162,14 +162,14 @@ whatomato skill install --for claude`
   <section id="limits" class="split-screen" aria-labelledby="limits-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="limits-h">Limits no permission lifts</h2>
+        <h2 id="limits-h">Agent limits no permission lifts</h2>
         <dl class="rows rows--pair">
           <div><dt>200 messages</dt><dd>In 24 hours for each connection, counting requests that wait.</dd></div>
           <div><dt>50 scheduled</dt><dd>Messages one connection holds, none repeating more than hourly.</dd></div>
           <div><dt>24 hours</dt><dd>Until a request nobody answers expires.</dd></div>
           <div><dt>Never</dt><dd>Approves its own requests or changes its own permissions.</dd></div>
         </dl>
-        <p><a class="link" href="/agents/safety/">Read about staying safe</a></p>
+        <p class="more"><a class="link" href="/agents/safety/">Read about staying safe</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--cut shot--lit">
