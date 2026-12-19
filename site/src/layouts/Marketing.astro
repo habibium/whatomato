@@ -3,6 +3,7 @@ import '../styles/fonts.css'
 import '../styles/marketing.css'
 
 import mark from '../assets/whatomato-mark.webp'
+import Words from '../components/marketing/Words.astro'
 import { APP_URL, DOCS_PATH, SITE_URL, SOURCE_URL } from '../consts.mjs'
 import { REPO, stars } from '../stars.mjs'
 
@@ -61,7 +62,6 @@ const docs = [
   },
 ]
 
-const arrow = '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
 const chevron = '<path d="M2 4.5 6 8.5l4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
 const github =
   '<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>'
@@ -161,9 +161,7 @@ const github =
               <span data-stars>{countText}</span><span class="sr-only"> stars</span>
             </span>
           </a>
-          <a class="btn btn--primary" href={APP_URL}>
-            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-          </a>
+          <a class="btn btn--primary" href={APP_URL}>Open app</a>
           <button class="nav__toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu">
             <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
           </button>
@@ -225,11 +223,9 @@ const github =
     <footer class="closing" id="contact">
       <div class="wrap">
         <div class="close">
-          <h2>{close.heading}</h2>
+          <h2 class="reveal" aria-label={close.heading}><Words text={close.heading} /></h2>
           <p set:html={close.text} />
-          <a class="btn btn--primary" href={APP_URL}>
-            Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-          </a>
+          <a class="btn btn--primary btn--xl" href={APP_URL}>Open app</a>
         </div>
         <div class="directory">
           <div class="directory__name">
@@ -238,7 +234,7 @@ const github =
               <span translate="no">Whatomato</span>
             </a>
           </div>
-          <div class="directory__col">
+          <div class="directory__col directory__col--pages">
             <h3>Pages</h3>
             <ul>
               <li><a href="/">Home</a></li>
@@ -274,6 +270,7 @@ const github =
     <script>
       import '../scripts/stars'
       import '../scripts/marketing'
+      import '../scripts/motion'
     </script>
   </body>
 </html>

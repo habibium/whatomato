@@ -1,0 +1,11 @@
+---
+interface Props {
+  text: string
+}
+
+const { text } = Astro.props
+const words = text.trim().split(/\s+/)
+---
+
+{/* Each word in a mask of its own, so a heading can rise word by word; the parent carries the text as its name */}
+<span class="words" aria-hidden="true">{words.map((word, index) => <Fragment><span class="w"><span>{word}</span></span>{index < words.length - 1 && ' '}</Fragment>)}</span>

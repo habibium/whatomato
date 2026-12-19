@@ -1,7 +1,7 @@
 /*
  * The pages outside the docs: the app's wash, sheet and ink with the tomato's green, Gabarito for
- * headings and Figtree for text. Each section is one screen tall at desktop size, its heading the
- * same distance under its top, so a reader scrolls one subject at a time.
+ * headings and Figtree for text. Each section is one or two screens tall at desktop size, its heading
+ * the same distance under its top, so a reader scrolls one subject at a time.
  */
 
 @font-face {
@@ -29,6 +29,7 @@
   --stem: #2f4d05;
   --on-stem: #ffffff;
   --on-stem-muted: #e2ebd5;
+  --on-stem-quiet: #b9c9a3;
   --focus: var(--tomato);
   --lit: color-mix(in oklab, var(--tomato) 14%, var(--bg));
   --footer: #121212;
@@ -47,9 +48,10 @@
   --gutter: 24px;
   --head-gap: 48px;
 
-  --t-h1: clamp(40px, 2.29vw + 31px, 64px);
+  --t-h1: clamp(40px, 3.048vw + 28.11px, 72px);
   --t-h2: clamp(30px, 1.72vw + 23.3px, 48px);
   --t-h3: 20px;
+  --t-step: 28px;
   --t-lead: 20px;
   --t-body: 16px;
   --t-small: 14px;
@@ -93,6 +95,7 @@
     --gutter: 12px;
     --head-gap: 32px;
     --t-lead: 18px;
+    --t-step: 22px;
   }
 }
 
@@ -197,10 +200,15 @@ code {
   color: var(--muted);
 }
 
+/* One ring everywhere, drawn at once, off the control so it never sits on its label */
 :focus-visible {
   border-radius: 2px;
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: 3px;
+}
+
+picture {
+  display: contents;
 }
 
 .skip-link {
@@ -223,6 +231,7 @@ code {
   width: min(100% - 2 * var(--gut), 1280px);
 }
 
+
 /* ------------------------------------------------------------ buttons and links */
 
 .btn {
@@ -240,6 +249,7 @@ code {
   transition:
     background-color 150ms var(--ease),
     border-color 150ms var(--ease),
+    box-shadow 150ms var(--ease),
     transform 150ms var(--ease);
   white-space: nowrap;
 }
@@ -254,16 +264,15 @@ code {
   color: var(--ink);
 }
 
+/* The close's one big button: the slab is the section's picture */
 .btn--xl {
-  font-size: 20px;
-  height: 64px;
-  padding-inline: 32px;
-}
-
-.btn .arrow {
-  height: 14px;
-  transition: transform 150ms var(--ease);
-  width: 14px;
+  border-radius: var(--r-md);
+  font-family: var(--font-display);
+  font-size: 32px;
+  height: 88px;
+  letter-spacing: -0.02em;
+  padding-inline: 40px;
+  width: 100%;
 }
 
 .btn:active {
@@ -274,6 +283,7 @@ code {
 @media (hover: hover) and (pointer: fine) {
   .btn--primary:hover {
     background: var(--tomato-hover);
+    box-shadow: 0 10px 24px -14px color-mix(in oklab, var(--tomato) 70%, transparent);
     transform: translateY(-1px);
   }
   .btn--secondary:hover {
@@ -284,18 +294,9 @@ code {
   .btn--xl:hover {
     transform: translateY(-2px);
   }
-  .btn:hover .arrow {
-    transform: translateX(3px);
-  }
   .btn:active {
     transform: translateY(1px) scale(0.985);
   }
-}
-
-.btn-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
 }
 
 /* A drawn underline: a faint rule at rest, an ink line drawn left to right under the pointer */
@@ -318,6 +319,13 @@ code {
     background-size: 100% 1px;
     text-decoration-color: transparent;
   }
+}
+
+/* A link on a line of its own is a tap target, not running text */
+.more > .link {
+  align-items: center;
+  display: inline-flex;
+  min-height: 44px;
 }
 
 /* ------------------------------------------------------------ header */
@@ -679,6 +687,7 @@ code {
   }
 }
 
+
 /* ------------------------------------------------------------ the screens */
 
 main > section,
@@ -727,18 +736,12 @@ footer.closing > .wrap {
   max-width: 760px;
 }
 
+.lead,
 .head p {
   color: var(--soft);
   font-size: var(--t-lead);
   line-height: 1.5;
-  max-width: 62ch;
-}
-
-.grid {
-  column-gap: var(--gutter);
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  row-gap: var(--gutter);
+  max-width: 44ch;
 }
 
 .fill {
@@ -746,12 +749,18 @@ footer.closing > .wrap {
   min-height: 0;
 }
 
-/* Text on the left five columns, the picture from column seven to the right line */
+/* Text on the left five columns, the picture from column six to the right line, on every split */
 .split {
   align-items: stretch;
   display: grid;
+  flex: 1 1 0;
   gap: var(--gutter);
   grid-template-columns: repeat(12, minmax(0, 1fr));
+  min-height: 0;
+}
+
+main > section > .wrap.split {
+  display: grid;
 }
 
 .split__text {
@@ -765,32 +774,56 @@ footer.closing > .wrap {
   margin-bottom: calc(var(--head-gap) - 24px);
 }
 
-.split__text .lead {
-  color: var(--soft);
-  font-size: var(--t-lead);
-  line-height: 1.5;
-}
-
 .split__media {
-  grid-column: 7 / -1;
+  grid-column: 6 / -1;
   min-height: 0;
 }
 
-section.split-screen > .wrap {
+/* Two equal halves on the column lines */
+.pair {
   display: grid;
+  gap: var(--gutter);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* Below desktop the text comes first and the picture takes the rest of the section, never less than its floor */
 @media (max-width: 1023px) {
   .split__text,
   .split__media {
     grid-column: 1 / -1;
   }
+  main > section > .wrap.split {
+    grid-template-rows: auto minmax(460px, 1fr);
+  }
+  .pair {
+    grid-auto-rows: minmax(460px, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main > section .fill {
+    flex: 1 0 auto;
+  }
 }
 
-/* Rows: a list closed by a hairline under each item */
-.rows > li,
-.rows > div {
+@media (max-width: 1023px) {
+  /* A phone or a tablet keeps the first of a pair, so the section stays one screen */
+  .pair--phone-one > :nth-child(2) {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  main > section > .wrap.split {
+    grid-template-rows: auto minmax(340px, 1fr);
+  }
+  .pair {
+    grid-auto-rows: minmax(380px, 1fr);
+  }
+}
+
+/* Rows: three short lines, a hairline under each */
+.rows > li {
   border-bottom: 1px solid var(--line);
+  font-size: var(--t-lead);
   padding-block: 14px;
 }
 
@@ -798,29 +831,7 @@ section.split-screen > .wrap {
   border-top: 1px solid var(--line);
 }
 
-.rows strong,
-.rows dt {
-  font-weight: 500;
-}
-
-.rows span,
-.rows dd {
-  color: var(--soft);
-}
-
-.rows--pair > li,
-.rows--pair > div {
-  display: grid;
-  gap: 4px 24px;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-}
-
-@media (max-width: 639px) {
-  .rows--pair > li,
-  .rows--pair > div {
-    grid-template-columns: 1fr;
-  }
-}
+/* ------------------------------------------------------------ pictures of the app */
 
 /* A picture of the app on the app's sheet: cut by the frame's edge, or whole inside it */
 .shot {
@@ -849,111 +860,260 @@ section.split-screen > .wrap {
   top: auto;
 }
 
+/* Sized by its width attribute, so a picture that hasn't loaded yet already holds its place */
 .shot--whole img {
   inset: 0;
   margin: auto;
-  max-height: calc(100% - 2 * clamp(16px, 5%, 40px));
   max-width: calc(100% - 2 * clamp(16px, 5%, 40px));
-  object-fit: contain;
-  width: auto;
 }
 
 .shot--lit {
   background: var(--lit);
 }
 
-[data-theme='light'] img.dark,
-[data-theme='dark'] img.light {
+/* A terminal reads the same in both themes */
+.terminal {
+  background: #121212;
+  border-radius: var(--r-md);
+  box-shadow: var(--shot-shadow);
+  color: #e6e6e6;
+  padding: clamp(20px, 3vw, 32px);
+}
+
+.terminal pre,
+pre.terminal {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.8;
+  margin: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.terminal .dim {
+  color: #8a8a8a;
+}
+
+/* A terminal as a section's picture sits in a lit frame like a screenshot, its long lines wrapping */
+.shot--code {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  padding: clamp(24px, 4vw, 48px);
+}
+
+.shot--code .terminal {
+  width: 100%;
+}
+
+.shot--code pre,
+.scene__pic .terminal {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 639px) {
+  .terminal pre {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .scene__pic .terminal {
+    font-size: 13px;
+  }
+  /* YAML can't wrap, so on a phone it takes the whole picture and a smaller size instead */
+  .scene__pic .terminal.terminal--nowrap {
+    font-size: 11.5px;
+    inset: 0;
+    overflow-wrap: normal;
+    padding: 16px;
+    white-space: pre;
+  }
+}
+
+/* A frame may carry a narrower shot for phones; only the one on screen is fetched */
+.phone-only {
   display: none;
+}
+
+@media (max-width: 639px) {
+  .phone-only {
+    display: block;
+  }
+  .not-phone {
+    display: none;
+  }
+  .shot--phone-whole img {
+    inset: 0;
+    margin: auto;
+    max-width: calc(100% - 40px);
+  }
+}
+
+/* ------------------------------------------------------------ words that rise */
+
+/* Each word sits in a mask a little deeper than its line, so descenders stay whole */
+.w {
+  display: inline-block;
+  margin-bottom: -0.12em;
+  overflow: clip;
+  padding-bottom: 0.12em;
+  vertical-align: top;
+}
+
+.w > span {
+  display: inline-block;
+}
+
+/* A section heading's words rise out of their masks as it comes up the screen, tied to the scroll and
+   done before it reaches reading height; without scroll timelines it simply stands */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .reveal {
+      view-timeline: --reveal block;
+    }
+    .reveal .w > span {
+      animation: rise linear both;
+      animation-range: entry 0% cover 24%;
+      animation-timeline: --reveal;
+    }
+    .reveal .w:nth-child(2) > span {
+      animation-range: entry 12% cover 26%;
+    }
+    .reveal .w:nth-child(3) > span {
+      animation-range: entry 24% cover 28%;
+    }
+    .reveal .w:nth-child(4) > span {
+      animation-range: entry 36% cover 30%;
+    }
+    .reveal .w:nth-child(5) > span {
+      animation-range: entry 48% cover 32%;
+    }
+    .reveal .w:nth-child(n + 6) > span {
+      animation-range: entry 60% cover 34%;
+    }
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(108%);
+  }
+  40% {
+    opacity: 1;
+  }
 }
 
 /* ------------------------------------------------------------ the hero */
 
+/* The headline centred over one window of the app, rising out of a lit frame that fades at the foot */
 .hero {
   height: 100vh;
   height: 100svh;
   padding: calc(var(--nav) + var(--hgap)) 0 var(--hpadb);
 }
 
-.hero > .wrap {
-  height: 100%;
-}
-
-.hero__grid {
-  display: grid;
-  gap: var(--gutter);
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  height: 100%;
-}
-
-.hero__text {
+.hero > .wrap,
+.hero-text {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  grid-column: 1 / span 5;
+  height: 100%;
+}
+
+.hero__c {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  margin-inline: auto;
+  max-width: 880px;
+  text-align: center;
+}
+
+.hero h1 {
+  max-width: 19ch;
 }
 
 .hero__lead {
   color: var(--soft);
   font-size: var(--t-lead);
   line-height: 1.5;
-  max-width: 34rem;
+  max-width: 46ch;
 }
 
-.hero__fact {
-  color: var(--soft);
-  font-size: var(--t-small);
+.hero__c .btn {
+  margin-top: 12px;
 }
 
-.hero__art {
-  background: var(--lit);
+.hero__frame {
+  background:
+    radial-gradient(120% 90% at 50% 0%, color-mix(in oklab, var(--tomato) 22%, var(--bg)), transparent 70%),
+    var(--lit);
   border-radius: var(--r-lg);
-  grid-column: 7 / -1;
-  isolation: isolate;
-  min-height: 0;
+  flex: 1 1 0;
+  margin-top: 32px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent);
+  mask-image: linear-gradient(to bottom, #000 82%, transparent);
+  min-height: clamp(220px, 32svh, 340px);
   overflow: hidden;
   position: relative;
+  --win: min(1040px, calc(100% - 64px));
 }
 
+/* Centred by margins, not a transform, so the entrance can move it freely */
 .hero__window {
   border-radius: var(--r-md);
   box-shadow: var(--shot-shadow);
-  left: 64px;
-  max-width: none;
+  left: 0;
+  margin-inline: auto;
   position: absolute;
-  top: 64px;
-  width: max(1000px, 170%);
+  right: 0;
+  top: 32px;
+  width: var(--win);
 }
 
 .hero__card {
   border-radius: var(--r-md);
-  bottom: 32px;
   box-shadow: var(--shot-shadow);
-  left: 64px;
   position: absolute;
-  width: min(340px, 62%);
+  right: calc((100% - var(--win)) / 2 + 24px);
+  top: 64px;
+  width: min(340px, 34%);
   z-index: 1;
 }
 
-.hero__card img,
-.hero__window img {
+.hero__window img,
+.hero__card img {
   border-radius: inherit;
+  width: 100%;
+}
+
+.hero__card--code {
+  background: #121212;
+  color: #e6e6e6;
+  padding: 20px 24px;
+  width: min(400px, 40%);
+}
+
+.hero__card--code pre {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 1023px) {
-  .hero__grid {
-    display: flex;
-    flex-direction: column;
-    gap: 32px;
-  }
-  .hero__art {
-    flex: 1 1 0;
-    min-height: 220px;
+  .hero__frame {
+    --win: calc(100% - 48px);
   }
   .hero__window {
-    left: 32px;
-    top: 32px;
-    width: 820px;
+    top: 24px;
+  }
+  .hero__card {
+    top: 48px;
+    width: min(300px, 42%);
   }
 }
 
@@ -963,72 +1123,55 @@ section.split-screen > .wrap {
     min-height: 100svh;
   }
   .hero > .wrap,
-  .hero__grid {
+  .hero-text {
     min-height: calc(100svh - var(--nav) - var(--hgap) - var(--hpadb));
   }
-  .hero__art {
-    flex: 1 0 240px;
-  }
-  .hero__text {
-    gap: 16px;
-  }
-  .hero__text .btn-row {
-    flex-direction: column;
-  }
-  .hero__text .btn {
+  .hero__c .btn {
     width: 100%;
   }
-  .hero__fact {
-    display: none;
+  /* The frame's last 28px fade on a phone, and the window runs past its right edge, cut by it */
+  .hero__frame {
+    flex: 1 0 240px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  }
+  .hero__window {
+    left: 16px;
+    margin: 0;
+    right: auto;
+    top: 16px;
+    width: 600px;
   }
   .hero__card {
     display: none;
   }
-  .hero__window {
-    left: 16px;
-    top: 16px;
-    width: 640px;
-  }
 }
 
-/* Entrance: the heading rises line by line, then the rest fades up; the picture settles */
-.m-enter [data-enter] .hero__text > * {
+/* The entrance's resting start, for the moment before the script runs; the script then takes over,
+   and if it is late, the 700ms mark lets the CSS bring everything in */
+.m-enter:not(.m-js) [data-enter] h1 .w > span {
+  transform: translateY(108%);
+}
+
+.m-enter:not(.m-js) [data-enter] :is(.hero__lead, .btn) {
   opacity: 0;
   transform: translateY(12px);
 }
 
-.m-enter [data-enter] .hero__art > * {
-  transform: scale(0.98);
+.m-enter:not(.m-js) [data-enter] .hero__window {
+  transform: translateY(28px) scale(0.98);
 }
 
-.m-entered [data-enter] .hero__text > * {
+.m-enter:not(.m-js) [data-enter] .hero__card {
+  transform: translateY(36px);
+}
+
+.m-entered:not(.m-js) [data-enter] :is(h1 .w > span, .hero__lead, .btn, .hero__window, .hero__card) {
   opacity: 1;
   transform: none;
   transition:
-    opacity 520ms var(--ease-enter),
+    opacity 400ms var(--ease-enter),
     transform 700ms var(--ease-enter);
-}
-
-.m-entered [data-enter] .hero__text > :nth-child(2) {
-  transition-delay: 120ms;
-}
-
-.m-entered [data-enter] .hero__text > :nth-child(3) {
-  transition-delay: 180ms;
-}
-
-.m-entered [data-enter] .hero__text > :nth-child(4) {
-  transition-delay: 240ms;
-}
-
-.m-entered [data-enter] .hero__art > * {
-  transform: none;
-  transition: transform 900ms var(--ease-enter);
-}
-
-.m-entered [data-enter] .hero__art > .hero__card {
-  transform: none;
-  transition: transform 900ms var(--ease-enter);
 }
 
 /* ------------------------------------------------------------ bands */
@@ -1037,63 +1180,257 @@ section.split-screen > .wrap {
   --focus: var(--tomato);
   --ink: var(--on-stem);
   --soft: var(--on-stem-muted);
-  --muted: var(--on-stem-muted);
+  --muted: var(--on-stem-quiet);
   --line: #ffffff2b;
   --line-strong: #ffffff55;
   --mat: #243c04;
+  --lit: #3b5f0a;
   background: var(--stem);
   color: var(--on-stem);
 }
 
-/* ------------------------------------------------------------ cards, questions, code */
+/* ------------------------------------------------------------ a scene */
 
-.sheet-card {
-  background: var(--sheet);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+/* Two screens either way. At rest (a phone, a tablet, a short screen, reduced motion, no script) each
+   step stands with its picture under it, the pictures sharing what the screens leave; live, the stage
+   holds for a screen while the steps take turns in one frame */
+.scene {
+  --h: 2;
+}
+
+.scene__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 24px;
+  min-height: 0;
+}
+
+.scene__text > h2 {
+  margin-bottom: calc(var(--head-gap) - 24px);
+}
+
+.scene__steps {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 32px;
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.scene__step {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+}
+
+.scene__say {
+  align-items: baseline;
+  display: flex;
+  font-family: var(--font-display);
+  font-size: var(--t-step);
+  font-weight: 500;
   gap: 16px;
-  padding: 32px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
-.sheet-card p {
-  color: var(--soft);
+.scene__say .words {
+  text-wrap: balance;
 }
 
-.faq {
-  column-gap: var(--gutter);
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  row-gap: 32px;
+.scene__say .w {
+  color: color-mix(in oklab, var(--ink) calc(var(--on, 1) * 100%), var(--muted));
 }
 
-.faq h3 {
-  margin-bottom: 8px;
+.scene__num {
+  align-items: center;
+  align-self: center;
+  background: color-mix(in oklab, var(--tomato) calc(var(--on, 1) * 100%), transparent);
+  border: 1px solid color-mix(in oklab, var(--tomato) calc(var(--on, 1) * 100%), var(--line-strong));
+  border-radius: 999px;
+  color: color-mix(in oklab, var(--tomato-ink) calc(var(--on, 1) * 100%), var(--muted));
+  display: inline-flex;
+  flex-shrink: 0;
+  font-family: var(--font-text);
+  font-size: 14px;
+  font-weight: 600;
+  height: 32px;
+  justify-content: center;
+  letter-spacing: 0;
+  width: 32px;
 }
 
-.faq p {
-  color: var(--soft);
-  max-width: 60ch;
+.scene__pic {
+  background: var(--lit);
+  border-radius: var(--r-lg);
+  flex: 1 1 0;
+  margin-top: 16px;
+  min-height: 220px;
+  overflow: hidden;
+  position: relative;
 }
 
-@media (max-width: 1023px) {
-  .faq {
-    grid-template-columns: 1fr;
+.scene__pic img {
+  border-radius: var(--r-md);
+  box-shadow: var(--shot-shadow);
+  inset: 0;
+  margin: auto;
+  max-width: calc(100% - 40px);
+  position: absolute;
+}
+
+.scene__pic .terminal {
+  inset: 24px;
+  position: absolute;
+}
+
+.scene__frame {
+  display: none;
+}
+
+/* At rest on a desktop the steps stand side by side in one screen */
+@media (min-width: 1024px) {
+  .scene:not(.is-live) {
+    --h: 1;
+  }
+  .scene:not(.is-live) .scene__steps {
+    gap: var(--gutter);
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-template-rows: minmax(0, 1fr);
   }
 }
 
-pre.code {
-  background: var(--mat);
-  color: var(--soft);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  font-family: var(--font-mono);
-  font-size: 14px;
-  line-height: 1.6;
+/* Live: two screens, the stage sticks for the second while the frame on columns six to twelve changes */
+.scene.is-live {
+  --h: 2;
+  height: 200vh;
+  height: 200svh;
+  padding: 0;
+}
+
+.scene.is-live > .scene__stage {
+  display: grid;
+  gap: var(--gutter);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  height: 100vh;
+  height: 100svh;
+  padding: var(--padt) 0 var(--padb);
+  position: sticky;
+  top: 0;
+}
+
+.scene.is-live .scene__text {
+  flex: none;
+  grid-column: 1 / span 5;
+  grid-row: 1;
+}
+
+.scene.is-live .scene__steps {
+  flex: none;
+  gap: 28px;
+  grid-auto-rows: auto;
+}
+
+.scene.is-live {
+  --frame-ground:
+    radial-gradient(110% 80% at 50% 0%, color-mix(in oklab, var(--tomato) 20%, var(--bg)), transparent 70%),
+    var(--lit);
+}
+
+.scene.is-live .scene__frame {
+  background: var(--frame-ground);
+  border-radius: var(--r-lg);
+  display: block;
+  grid-column: 6 / -1;
+  grid-row: 1;
+  position: relative;
+}
+
+/* The steps' pictures lie in the frame on its own ground, so the next one covers the last as it wipes
+   up; the scene shows one at a time */
+.scene.is-live .scene__frame > .scene__pic {
+  background: var(--frame-ground);
+  border-radius: var(--r-lg);
+  height: auto;
+  inset: 0;
   margin: 0;
-  overflow-x: auto;
-  padding: 16px 20px;
+  position: absolute;
+  will-change: clip-path;
+}
+
+.scene.is-live .scene__pic img {
+  max-width: calc(100% - 96px);
+}
+
+.scene.is-live .scene__pic .terminal {
+  height: fit-content;
+  inset: 0;
+  margin: auto;
+  width: min(560px, calc(100% - 96px));
+}
+
+/* ------------------------------------------------------------ a statement */
+
+.statement > .wrap {
+  justify-content: space-between;
+}
+
+.statement__text {
+  font-size: clamp(56px, 7.2vw, 112px);
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+  max-width: 11ch;
+}
+
+.statement__lead {
+  font-size: clamp(22px, 1.9vw, 30px);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  max-width: 30ch;
+}
+
+.statement__row {
+  align-items: end;
+  display: grid;
+  gap: var(--gutter);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+
+.statement__row .statement__lead {
+  grid-column: 1 / span 5;
+}
+
+.statement__row .shot {
+  grid-column: 6 / -1;
+  height: min(46svh, 420px);
+}
+
+/* Words rest at a readable half ink and turn to ink as the scroll reaches them */
+.statement .w {
+  color: color-mix(in oklab, var(--ink) calc(64% + var(--on, 1) * 36%), var(--stem));
+}
+
+@media (max-width: 1023px) {
+  .statement > .wrap {
+    gap: 48px;
+  }
+  .statement__row {
+    row-gap: 32px;
+  }
+  .statement__row .statement__lead,
+  .statement__row .shot {
+    grid-column: 1 / -1;
+  }
+  .statement__row .shot {
+    height: 420px;
+  }
+}
+
+@media (max-width: 639px) {
+  .statement__row .shot {
+    height: 340px;
+  }
 }
 
 /* ------------------------------------------------------------ the close and the footer */
@@ -1127,8 +1464,13 @@ footer.closing > .wrap {
 }
 
 .close .btn {
-  align-self: flex-start;
-  margin-top: 8px;
+  margin-top: 16px;
+}
+
+@media (min-width: 640px) {
+  .close .btn--xl {
+    width: min(50%, 640px);
+  }
 }
 
 .directory {
@@ -1196,23 +1538,19 @@ footer.closing > .wrap {
 }
 
 @media (max-width: 639px) {
+  /* The phone menu lists the pages, so the footer keeps the docs and the project to stay one screen */
+  footer.closing > .wrap {
+    gap: 48px;
+  }
+  .directory__col--pages {
+    display: none;
+  }
   .directory__col {
     grid-column: span 6;
   }
-  .close .btn {
-    align-self: stretch;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0s !important;
+  .close .btn--xl {
+    font-size: 18px;
+    height: 48px;
   }
 }
 
@@ -1226,162 +1564,18 @@ footer.closing > .wrap {
   width: 1px;
 }
 
-/* Two equal halves on the column lines */
-.pair {
-  display: grid;
-  gap: var(--gutter);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.marquee + .pair {
-  margin-top: 32px;
-}
-
-.sheet-card .shot,
-.sheet-card .code {
-  min-height: 160px;
-}
-
-/* Below desktop a section grows with what it holds, so pictures take fixed heights */
-@media (max-width: 1023px) {
-  .pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  main > section .fill {
-    flex: none;
-  }
-  .pair > .shot,
-  .split__media {
-    height: 460px;
-  }
-  .sheet-card .shot {
-    height: 260px;
-  }
-}
-
-@media (max-width: 639px) {
-  .pair > .shot,
-  .split__media {
-    height: 380px;
-  }
-  .sheet-card {
-    padding: 24px;
-  }
-}
-
-.sheet-card .code {
-  overflow: hidden;
-}
-
-/* A terminal reads the same in both themes */
-.terminal {
-  align-items: flex-start;
-  background: #121212;
-  color: #e6e6e6;
-  display: flex;
-  padding: clamp(20px, 4vw, 40px);
-}
-
-.terminal pre {
-  font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 1.8;
-  margin: 0;
-  overflow: hidden;
-  white-space: pre;
-}
-
 strong {
   font-weight: 600;
 }
 
-.hero__card--code {
-  background: #121212;
-  color: #e6e6e6;
-  padding: 20px 24px;
-  width: min(420px, 72%);
-}
-
-.hero__card--code pre {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.7;
-  margin: 0;
-  overflow: hidden;
-}
-
-/* Two columns compared row by row, a hairline under each */
-.compare {
-  border-collapse: collapse;
-  font-size: 15px;
-  width: 100%;
-}
-
-.compare th,
-.compare td {
-  border-bottom: 1px solid var(--line);
-  padding: 12px 16px 12px 0;
-  text-align: start;
-  vertical-align: top;
-}
-
-.compare thead th {
-  border-bottom-color: var(--line-strong);
-  color: var(--muted);
-  font-size: var(--t-small);
-  font-weight: 500;
-}
-
-.compare tbody th {
-  font-weight: 500;
-  width: 32%;
-}
-
-.compare td {
-  color: var(--soft);
-  width: 34%;
-}
-
-@media (max-width: 639px) {
-  .compare {
-    font-size: 15px;
-  }
-  .compare th,
-  .compare td {
-    padding-inline-end: 12px;
-  }
-}
-
-.faq--one {
-  grid-template-columns: minmax(0, 1fr);
-  row-gap: 24px;
-}
-
-/* A link on a line of its own is a tap target, not running text */
-.more > .link {
-  align-items: center;
-  display: inline-flex;
-  min-height: 44px;
-}
-
-@media (max-width: 639px) {
-  .terminal pre,
-  .hero__card--code pre {
-    font-size: 13px;
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
-  }
-}
-
-/* A phone keeps the first of a pair of pictures, and shorter ones inside cards */
-@media (max-width: 639px) {
-  .pair--phone-one > :nth-child(2) {
-    display: none;
-  }
-  .pair--phone-one > .shot {
-    height: 320px;
-  }
-  .sheet-card .shot {
-    height: 220px;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-delay: 0s !important;
+    transition-duration: 0.01ms !important;
   }
 }

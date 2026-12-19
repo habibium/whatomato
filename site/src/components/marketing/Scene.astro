@@ -1,0 +1,60 @@
+---
+import Pic from './Pic.astro'
+import Words from './Words.astro'
+
+interface Step {
+  /** Six words at most: the step as it reads in the list */
+  text: string
+  /** A screenshot pair, shown whole in the frame */
+  shot?: { name: string; alt: string; width: number }
+  /** Or lines of a file or a terminal, set as code; YAML keeps its lines whole */
+  code?: { text: string; label: string; nowrap?: boolean }
+}
+
+interface Props {
+  id: string
+  heading: string
+  steps: Step[]
+  more?: { href: string; label: string }
+}
+
+const { id, heading, steps, more } = Astro.props
+---
+
+{/* Two screens tall while it runs: the stage holds for one screen of scroll as the steps take turns in the frame */}
+<section id={id} class="scene" aria-labelledby={`${id}-h`} data-moment="pinned-chapters">
+  <div class="wrap scene__stage">
+    <div class="scene__text">
+      <h2 id={`${id}-h`} class="reveal" aria-label={heading}><Words text={heading} /></h2>
+      <ol class="scene__steps">
+        {
+          steps.map((step, index) => (
+            <li class="scene__step" data-step={index}>
+              <p class="scene__say">
+                <span class="scene__num" aria-hidden="true">{index + 1}</span>
+                <span class="sr-only">{step.text}</span>
+                <Words text={step.text} />
+              </p>
+              <div class="scene__pic">
+                {step.shot && <Pic name={step.shot.name} alt={step.shot.alt} width={step.shot.width} />}
+                {step.code && (
+                  <pre class:list={['terminal', { 'terminal--nowrap': step.code.nowrap }]} role="img" aria-label={step.code.label}><code>{step.code.text}</code></pre>
+                )}
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+      {
+        more && (
+          <p class="more">
+            <a class="link" href={more.href}>{more.label}</a>
+          </p>
+        )
+      }
+    </div>
+    {/* Empty at rest; while the scene runs, the steps' pictures move into it */}
+    <div class="scene__frame"></div>
+  </div>
+  <link rel="modulepreload" href="/moments/pinned-chapters/moment.js" />
+</section>
