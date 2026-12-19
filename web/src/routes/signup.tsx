@@ -33,15 +33,30 @@ export const Route = createFileRoute('/signup')({
 
 const PASSWORD_PLACEHOLDER = 'At least 8 characters'
 
-const signupSchema = z.object({
-  email: z.string().trim().pipe(z.email('Enter a valid email address')),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(128, 'Password must be at most 128 characters'),
-})
+const PASSWORDS_DIFFER = 'The passwords don’t match'
+
+const signupSchema = z
+  .object({
+    email: z.string().trim().pipe(z.email('Enter a valid email address')),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(128, 'Password must be at most 128 characters'),
+    confirmPassword: z.string().min(1, 'Enter your password again'),
+  })
+  .refine((value) => value.password === value.confirmPassword, {
+    message: PASSWORDS_DIFFER,
+    path: ['confirmPassword'],
+  })
 
 const fieldNames = ['email', 'password'] as const
+
+function confirmError(confirmPassword: string, password: string) {
+  if (!confirmPassword) return { message: 'Enter your password again' }
+  return confirmPassword === password
+    ? undefined
+    : { message: PASSWORDS_DIFFER }
+}
 
 type Problem =
   | { kind: 'rate-limited'; retryAfter?: number }
@@ -53,7 +68,7 @@ function Signup() {
   const [problem, setProblem] = useState<Problem | null>(null)
 
   const form = useForm({
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: '', password: '', confirmPassword: '' },
     validators: { onSubmit: signupSchema },
     // Otherwise handleSubmit silently no-ops on an invalid form instead of surfacing the errors.
     canSubmitWhenInvalid: true,
@@ -180,6 +195,37 @@ function Signup() {
                 <PasswordField
                   label="Password"
                   placeholder={PASSWORD_PLACEHOLDER}
+                  htmlName={field.name}
+                  autoComplete="new-password"
+                  value={field.state.value}
+                  onChange={(value) => field.handleChange(value)}
+                  onBlur={field.handleBlur}
+                  isInvalid={
+                    field.state.meta.isTouched && !field.state.meta.isValid
+                  }
+                  errorMessage={toStatusMessage(field.state.meta.errors)}
+                />
+              )}
+            </form.Field>
+
+            <form.Field
+              name="confirmPassword"
+              validators={{
+                onChangeListenTo: ['password'],
+                onBlur: ({ value, fieldApi }) =>
+                  confirmError(value, fieldApi.form.getFieldValue('password')),
+                onChange: ({ value, fieldApi }) =>
+                  fieldApi.state.meta.isTouched
+                    ? confirmError(
+                        value,
+                        fieldApi.form.getFieldValue('password'),
+                      )
+                    : undefined,
+              }}
+            >
+              {(field) => (
+                <PasswordField
+                  label="Confirm password"
                   htmlName={field.name}
                   autoComplete="new-password"
                   value={field.state.value}
