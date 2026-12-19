@@ -98,7 +98,7 @@ export function NotFound() {
 
             <HStack gap={3} wrap="wrap">
               <Button
-                label="Go to the homepage"
+                label="Go to Whatomato"
                 variant="primary"
                 size="lg"
                 href="/"
