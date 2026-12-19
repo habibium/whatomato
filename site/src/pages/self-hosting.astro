@@ -1,157 +1,109 @@
 ---
 import Pic from '../components/marketing/Pic.astro'
-import Statement from '../components/marketing/Statement.astro'
+import Scene from '../components/marketing/Scene.astro'
+import Words from '../components/marketing/Words.astro'
 import Marketing from '../layouts/Marketing.astro'
-import { APP_URL, SOURCE_URL } from '../consts.mjs'
-
-const arrow =
-  '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
-
-const env = `# .env, beside compose.yaml
-# openssl rand -hex 32
-POSTGRES_PASSWORD=
-# openssl rand -base64 32
-ENCRYPTION_KEY=
-SMTP_URL=smtps://user:password@smtp.example.com:465
-
-docker compose up -d
-docker compose ps`
 
 const compose = `services:
   whatomato:
     image: ghcr.io/habibium/whatomato:latest
-    environment:
-      APP_URL: https://whatomato.example.com
-      ENCRYPTION_KEY: \${ENCRYPTION_KEY}
   db:
     image: postgres:18-alpine`
 
+// What /api/health answers once the server and its database are up
+const health = `$ docker compose up -d
+$ curl http://127.0.0.1:8000/api/health
+{"status":"ok","version":"${__APP_VERSION__}"}`
+
+const steps = [
+  {
+    text: 'Save the compose file',
+    code: {
+      text: compose,
+      label: 'The start of compose.yaml: the whatomato image and a Postgres 18 database',
+      nowrap: true,
+    },
+  },
+  {
+    text: 'Start it with Docker Compose',
+    code: {
+      text: health,
+      label: 'docker compose up -d, then the health check answering ok with the running version',
+    },
+  },
+  {
+    text: 'Link your WhatsApp number',
+    shot: {
+      name: 'whatsapp-qr',
+      alt: 'The WhatsApp page showing a QR code to scan with the phone, and the four steps to link it',
+      width: 930,
+    },
+  },
+]
+
+const env = `# .env, beside compose.yaml
+POSTGRES_PASSWORD=
+ENCRYPTION_KEY=
+SMTP_URL=`
 ---
 
 <Marketing
   title="Self-host Whatomato: one Docker image and Postgres"
-  description="Run Whatomato on your own server with Docker Compose and a Postgres database: what you need, how it compares with my hosted instance, and where the source is. Free software under the AGPL."
+  description="Run Whatomato on your own server with Docker Compose and a Postgres database: what it needs and how it starts. Free software under the AGPL."
   close={{
     heading: 'Try it before you host it',
-    text: 'My instance runs the same image. Link your number there, schedule a few messages, and move to your own server when you know it does what you need.',
+    text: 'My instance runs the same image, so you can move later.',
   }}
 >
   <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero-text hero__grid">
-        <div class="hero__text">
-          <h1 id="hero-h">An open-source WhatsApp scheduler you host</h1>
-          <p class="hero__lead">
-            Whatomato ships as one Docker image that needs a Postgres database. Your contacts, schedules and
-            agent keys stay on a server you run, and the code is free under the AGPL.
-          </p>
-          <div class="btn-row">
-            <a class="btn btn--primary" href={APP_URL}>
-              Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-            </a>
-            <a class="btn btn--secondary" href="/self-hosting/quickstart/">Read the Compose guide</a>
-          </div>
-          <p class="hero__fact">The image is ghcr.io/habibium/whatomato, built for linux/amd64.</p>
+      <div class="hero-text">
+        <div class="hero__c">
+          <h1 id="hero-h" aria-label="A WhatsApp scheduler you host"><Words text="A WhatsApp scheduler you host" /></h1>
+          <p class="hero__lead">One Docker image for Linux and one Postgres database, free under the AGPL.</p>
+          <a class="btn btn--primary" href="/self-hosting/quickstart/">Read the Compose guide</a>
         </div>
-        <div class="hero__art">
+        <div class="hero__frame">
           <div class="hero__window">
             <Pic
               name="whatsapp-window"
               alt="The WhatsApp page of Whatomato: the linked number, a test message, message history and the groups the number is in"
-              width={1200}
-              eager
+              width={1040}
+              eager priority
             />
-          </div>
-          <div class="hero__card hero__card--code" role="img" aria-label="The start of compose.yaml: the whatomato image with its address and encryption key, and a Postgres 18 database">
-            <pre><code>{compose}</code></pre>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <Statement id="start" text="docker compose up -d" moment="liquid-type" mono>
-    <p>
-      The server applies its database migrations as it starts, and reports healthy once <code>/api/health</code> answers, the database included.
-    </p>
-    <p>
-      An upgrade is <code>docker compose pull</code> and the same command again. Migrations only go forward,
-      so an older image won’t start on a newer database.
-    </p>
-  </Statement>
+  <Scene
+    id="run"
+    heading="Running Whatomato with Docker Compose"
+    steps={steps}
+    more={{ href: '/self-hosting/quickstart/#the-compose-file', label: 'Read the whole compose file' }}
+  />
 
-  <section id="needs" class="split-screen" aria-labelledby="needs-h">
+  <section id="needs" aria-labelledby="needs-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="needs-h">Server requirements for Whatomato</h2>
-        <dl class="rows rows--pair">
-          <div><dt>Docker</dt><dd>With Compose. The file in the guide brings its own Postgres.</dd></div>
-          <div><dt>A domain</dt><dd>Served over HTTPS by a proxy in front, such as Caddy.</dd></div>
-          <div><dt>SMTP</dt><dd>For sign-up and security emails. With an https address it won’t start without one.</dd></div>
-          <div><dt>A safe place</dt><dd>For ENCRYPTION_KEY, apart from your database backups.</dd></div>
-        </dl>
+        <h2 id="needs-h" class="reveal" aria-label="Server requirements for Whatomato"><Words text="Server requirements for Whatomato" /></h2>
+        <ul class="rows">
+          <li>Docker with Compose.</li>
+          <li>A domain served over HTTPS.</li>
+          <li>An SMTP server for email.</li>
+        </ul>
         <p class="more"><a class="link" href="/self-hosting/configuration/">Read the configuration</a></p>
       </div>
       <div class="split__media">
-        <div class="shot frame terminal" role="img" aria-label="The .env file beside compose.yaml, with the database password, the encryption key and the SMTP address, then the commands that start the instance and check it">
-          <pre><code>{env}</code></pre>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="compare" class="split-screen" aria-labelledby="compare-h">
-    <div class="wrap split">
-      <div class="split__text">
-        <h2 id="compare-h">Hosted Whatomato or your own server</h2>
-        <p class="lead">Both run the same image. What differs is who runs it and two switches.</p>
-        <table class="compare">
-          <thead>
-            <tr><th scope="col"></th><th scope="col">Mine</th><th scope="col">Yours</th></tr>
-          </thead>
-          <tbody>
-            <tr><th scope="row">Who runs it</th><td>I do</td><td>You, upgrading with <code>docker compose pull</code></td></tr>
-            <tr><th scope="row">Reading chats</th><td>Off for now</td><td>On with AGENT_READING=on</td></tr>
-            <tr><th scope="row">Agent access</th><td>On</td><td>Off with AGENT_ACCESS=off</td></tr>
-            <tr><th scope="row">Emails</th><td>Sent for you</td><td>Through your SMTP server</td></tr>
-            <tr><th scope="row">Sign-up</th><td>Open</td><td>Open, so limit it at the proxy</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="split__media">
-        <div class="shot frame shot--cut shot--lit">
-          <Pic
-            name="signup"
-            alt="The Create your account page of Whatomato, with fields for an email address and a password"
-            width={900}
-          />
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="source" class="band split-screen" aria-labelledby="source-h">
-    <div class="wrap split">
-      <div class="split__text">
-        <h2 id="source-h">Whatomato’s source, under the AGPL</h2>
-        <p class="lead">
-          One Rust process holds the WhatsApp connections, runs the scheduler and serves the web app. You can
-          read it, run it, change it and share it.
-        </p>
-        <ul class="rows">
-          <li>A modified version run as a service must offer its users its source.</li>
-          <li>Every instance links to its source from <strong>Settings</strong>, under <strong>About</strong>.</li>
-          <li>For AI apps on one computer and no server, there is <a class="link" href="/agents/whatsapp-mcp/">whatsapp-mcp</a>.</li>
-        </ul>
-        <p class="more"><a class="link" href={SOURCE_URL}>Read the source on GitHub</a></p>
-      </div>
-      <div class="split__media">
-        <div class="shot frame shot--cut">
-          <Pic
-            name="about-narrow"
-            alt="The About section of Settings: the version, a link to the source code on GitHub and a link to the docs"
-            width={560}
-          />
+        <div
+          class="shot shot--lit shot--code"
+          role="img"
+          aria-label="The .env file beside compose.yaml, with the database password, the encryption key and the SMTP address to fill in"
+        >
+          <div class="terminal">
+            <pre><code>{env}</code></pre>
+          </div>
         </div>
       </div>
     </div>
