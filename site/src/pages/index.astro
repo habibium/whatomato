@@ -1,27 +1,35 @@
 ---
-import Marquee from '../components/marketing/Marquee.astro'
 import Pic from '../components/marketing/Pic.astro'
+import Scene from '../components/marketing/Scene.astro'
+import Words from '../components/marketing/Words.astro'
 import Marketing from '../layouts/Marketing.astro'
 import { APP_URL } from '../consts.mjs'
 
-const arrow =
-  '<path d="M2 7h10M8 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
-
-const commands = `docker compose up -d
-docker compose ps
-docker compose logs whatomato
-docker compose pull`
-
-// As the app writes them in the Repeats column of Messages
-const repeats = [
-  'Every day, 45 minutes before sunset',
-  'Monday to Friday at 9:00 AM',
-  'Every Friday at 4:00 PM',
-  '1st of every month at 8:00 AM',
-  'Mondays and Thursdays at 7:30 PM',
-  'Every Sunday, 1 hour after sunrise',
-  'Every Saturday at 6:00 PM',
-  'Every day at sunrise',
+const approve = [
+  {
+    text: 'An agent asks to send',
+    shot: {
+      name: 'approval-narrow',
+      alt: 'A request from an agent called Morning briefing to send Sam Taylor a message, with Reject, Edit and Approve buttons',
+      width: 528,
+    },
+  },
+  {
+    text: 'You approve, or edit first',
+    shot: {
+      name: 'approval-edit-narrow',
+      alt: 'The same request with its text in a field to edit, and Reject, Undo edits and Approve buttons',
+      width: 528,
+    },
+  },
+  {
+    text: 'It goes out from your number',
+    shot: {
+      name: 'history-narrow',
+      alt: 'History: messages to Sam Taylor, the Product Team and Jonas Berg, each marked Sent, the last one by Claude',
+      width: 528,
+    },
+  },
 ]
 ---
 
@@ -30,43 +38,32 @@ const repeats = [
   description="Schedule WhatsApp messages from your own number, once or on a repeat, and let AI agents send for you after you approve. Open source, with a hosted instance."
   close={{
     heading: 'Your first scheduled message',
-    text: 'Sign up, scan the QR code with WhatsApp on your phone, and schedule a message to yourself for a minute from now.',
+    text: 'Sign up, scan the QR code with WhatsApp, and schedule a message to yourself.',
   }}
 >
   <section class="hero" data-enter aria-labelledby="hero-h">
     <div class="wrap">
-      <div class="hero-text hero__grid">
-        <div class="hero__text">
-          <h1 id="hero-h">A WhatsApp scheduler for your own number</h1>
-          <p class="hero__lead">
-            Whatomato links to your WhatsApp as a linked device and sends at the times you set: once, every
-            weekday, or 45 minutes before sunset, with your phone asleep.
-          </p>
-          <div class="btn-row">
-            <a class="btn btn--primary" href={APP_URL}>
-              Open app<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true" set:html={arrow} />
-            </a>
-            <a class="btn btn--secondary" href="/start/quickstart/">Read the quickstart</a>
-          </div>
-          <p class="hero__fact">
-            Open source under the AGPL. It sends at most one message every 3 seconds, at a pace a person
-            could keep.
-          </p>
+      <div class="hero-text">
+        <div class="hero__c">
+          <h1 id="hero-h" aria-label="WhatsApp, scheduled from your number"><Words text="WhatsApp, scheduled from your number" /></h1>
+          <p class="hero__lead">Whatomato sends once, every weekday or 45 minutes before sunset, with your phone asleep.</p>
+          <a class="btn btn--primary" href={APP_URL}>Open app</a>
         </div>
-        <div class="hero__art">
+        <div class="hero__frame">
           <div class="hero__window">
             <Pic
               name="home-window"
               alt="The Messages page of Whatomato: seven scheduled messages, each with who it goes to, the text, how it repeats and when it next goes out"
-              width={1200}
-              eager
+              width={1040}
+              eager priority
             />
           </div>
           <div class="hero__card">
             <Pic
               name="approval-card"
               alt="A request from an agent called Morning briefing to send Sam Taylor a message, with Reject, Edit and Approve buttons"
-              width={456}
+              width={340}
+              eager
             />
           </div>
         </div>
@@ -74,28 +71,31 @@ const repeats = [
     </div>
   </section>
 
+  <Scene
+    id="approve"
+    heading="AI agents send what you approve"
+    steps={approve}
+    more={{ href: '/agents/approvals/', label: 'Read how approvals work' }}
+  />
+
   <section id="schedules" aria-labelledby="schedules-h">
     <div class="wrap">
       <div class="head">
-        <h2 id="schedules-h">Schedules that follow the week or the sun</h2>
-        <p>
-          Pick weekdays, a day of the month, a date each year, or a time before or after sunrise or
-          sunset where you are. A cron expression covers the rest.
-        </p>
+        <h2 id="schedules-h" class="reveal" aria-label="Schedules that follow the sun"><Words text="Schedules that follow the sun" /></h2>
+        <p>Pick days of the week, a date each year, or minutes before sunset.</p>
       </div>
-      <Marquee label="Repeats you can set" words={repeats} />
       <div class="pair pair--phone-one fill">
-        <div class="shot frame shot--cut shot--foot">
-          <Pic
-            name="message-recurring"
-            alt="The New message form set to Recurring: every week on Monday, Wednesday and Friday at 6:00 PM"
-            width={520}
-          />
-        </div>
-        <div class="shot frame shot--cut shot--foot">
+        <div class="shot shot--lit shot--cut shot--foot">
           <Pic
             name="message-sun"
-            alt="The same form with the schedule following the sun: every day, 45 minutes before sunset"
+            alt="The New message form set to every day, 45 minutes before sunset, with the next three times it goes out"
+            width={520}
+          />
+        </div>
+        <div class="shot shot--cut shot--foot">
+          <Pic
+            name="message-recurring"
+            alt="The New message form set to every week on Monday, Wednesday and Friday at 6:00 PM"
             width={520}
           />
         </div>
@@ -103,156 +103,25 @@ const repeats = [
     </div>
   </section>
 
-  <section id="templates" class="split-screen" aria-labelledby="templates-h">
+  <section id="number" aria-labelledby="number-h">
     <div class="wrap split">
       <div class="split__text">
-        <h2 id="templates-h">Templates that fill in each name</h2>
-        <p class="lead">
-          Save the text you send often. Variables fill themselves in as each message goes out, so one
-          template greets everyone by name.
-        </p>
-        <dl class="rows rows--pair">
-          <div><dt><code>{'{{first_name|there}}'}</code></dt><dd>Amina, or “there” for a group</dd></div>
-          <div><dt><code>{'{{date + 3d}}'}</code></dt><dd>The date three days after it’s due</dd></div>
-          <div><dt><code>{'{{sunset}}'}</code></dt><dd>Sunset that day</dd></div>
-        </dl>
-        <p class="more"><a class="link" href="/guides/templates/">Read about templates and variables</a></p>
-      </div>
-      <div class="split__media">
-        <div class="shot frame shot--cut shot--lit">
-          <Pic
-            name="template-use"
-            alt="A new message opened from the Payment reminder template, with its text in the Message field and a preview of how it will read"
-            width={520}
-          />
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="agents" class="band split-screen" aria-labelledby="agents-h">
-    <div class="wrap split">
-      <div class="split__text">
-        <h2 id="agents-h">AI agents send only what you approve</h2>
-        <p class="lead">
-          Claude, ChatGPT, Codex, Cursor and any other MCP client can find chats, send and schedule. A
-          new connection asks you before every message.
-        </p>
+        <h2 id="number-h" class="reveal" aria-label="Before you link your WhatsApp number"><Words text="Before you link your WhatsApp number" /></h2>
         <ul class="rows">
-          <li>Each chat gets its own rule: No, Ask me first, or Yes with a daily limit.</li>
-          <li>No connection sends more than 200 messages in 24 hours.</li>
-          <li>Pause one connection, or all of them, from the Agents page.</li>
+          <li>It joins as a linked device.</li>
+          <li>It sends at most every 3 seconds.</li>
+          <li>WhatsApp can ban the number.</li>
         </ul>
-        <p class="more"><a class="link" href="/ai-agents/">See how agent access works</a></p>
+        <p class="more"><a class="link" href="/start/whatsapp-risk/">Read WhatsApp’s rules</a></p>
       </div>
       <div class="split__media">
-        <div class="shot frame shot--cut">
-          <Pic
-            name="agents-requests"
-            alt="Three requests waiting on the Agents page, each with who asked, who the message goes to, its whole text, and Reject, Edit and Approve buttons"
-            width={640}
-          />
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="privacy" class="split-screen" aria-labelledby="privacy-h">
-    <div class="wrap split">
-      <div class="split__text">
-        <h2 id="privacy-h">Message history, sealed to your password</h2>
-        <p class="lead">
-          Whatomato stores no message you receive unless an agent may read that chat or you turn on <strong>Message history</strong>. What it keeps is sealed to a key that opens with your password.
-        </p>
-        <ul class="rows">
-          <li>A database dump with the server’s encryption key can’t read them.</li>
-          <li>Passkeys and authenticator codes keep a stolen password from being enough.</li>
-          <li>Linking WhatsApp and changing what an agent may do ask for your password again.</li>
-        </ul>
-        <p class="more"><a class="link" href="/security/">See what is kept, and who can open it</a></p>
-      </div>
-      <div class="split__media">
-        <div class="shot frame shot--whole shot--lit">
-          <Pic
-            name="whatsapp-history"
-            alt="The Message history section of the WhatsApp page, with the choice of what Whatomato keeps for agents to read"
-            width={480}
-          />
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section id="questions" class="split-screen" aria-labelledby="questions-h">
-    <div class="wrap split">
-      <div class="split__text">
-        <h2 id="questions-h">Questions before you link a number</h2>
-        <div class="faq faq--one">
-          <div>
-            <h3>Is this the WhatsApp Business API?</h3>
-            <p>
-              No. Whatomato links as a device of your own account through the open-source whatsapp-rust library,
-              so messages come from your number.
-            </p>
-          </div>
-          <div>
-            <h3>Can WhatsApp ban a number that uses it?</h3>
-            <p>
-              Yes. WhatsApp doesn’t allow unofficial clients, so <a class="link" href="/start/whatsapp-risk/">link a number you can afford to lose</a>.
-            </p>
-          </div>
-          <div>
-            <h3>Does Whatomato need my phone on?</h3>
-            <p>No. The server holds the connection, so a message goes out at 6 in the morning with your phone asleep.</p>
-          </div>
-          <div>
-            <h3>Does Whatomato send in bulk?</h3>
-            <p>No. Each account sends at most one message every 3 seconds. It’s made for people who know you.</p>
-          </div>
-        </div>
-      </div>
-      <div class="split__media">
-        <div class="shot frame shot--cut shot--lit">
+        <div class="shot shot--cut">
           <Pic
             name="whatsapp-connected"
             alt="The WhatsApp page with a connected number, Pause and Unlink buttons, and the groups the number is in"
             width={760}
           />
         </div>
-      </div>
-    </div>
-  </section>
-  <section id="run" aria-labelledby="run-h">
-    <div class="wrap">
-      <div class="head">
-        <h2 id="run-h">Whatomato, hosted or on your server</h2>
-        <p>The same Docker image runs both. Your WhatsApp account links the same way to either.</p>
-      </div>
-      <div class="pair fill">
-        <article class="sheet-card">
-          <h3>On my instance</h3>
-          <p>
-            I run a hosted instance at whatomato.habibium.com. Sign up, link your number, and schedule. Agent
-            reading is off there for now.
-          </p>
-          <div class="shot frame shot--cut fill">
-            <Pic
-              name="first-run"
-              alt="The Messages page of a new account, pointing to the WhatsApp page to link a number first"
-              width={720}
-            />
-          </div>
-          <p class="more"><a class="link" href="/start/quickstart/">Read the quickstart</a></p>
-        </article>
-        <article class="sheet-card">
-          <h3>On your own server</h3>
-          <p>
-            One Docker image and a Postgres database. Your messages, keys and agents stay on a machine you
-            control.
-          </p>
-          <pre class="code fill" role="img" aria-label="The commands that start an instance, check it, read its log and pull an upgrade"><code>{commands}</code></pre>
-          <p class="more"><a class="link" href="/self-hosting/">See what self-hosting takes</a></p>
-        </article>
       </div>
     </div>
   </section>
