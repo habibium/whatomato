@@ -21,8 +21,9 @@ Run these from the repository root.
 | `src/pages/` | The home page and the pages about agents, security and self-hosting, outside Starlight, at `/`, `/ai-agents/`, `/security/` and `/self-hosting/` |
 | `src/layouts/Marketing.astro` | Their header, the docs panel and the footer |
 | `src/styles/marketing.css` | Their styles: the docs' wash, sheet and ink, the tomato's green, Gabarito headings |
-| `src/components/marketing/` | Their pieces: `Pic` shows a screenshot pair, and `Marquee`, `Chapters` and `Statement` hold each page's one moving part |
-| `public/moments/` | The scripts that run those moving parts, one folder each |
+| `src/components/marketing/` | Their pieces: `Pic` shows a screenshot pair as one picture, `Words` splits a heading into words that rise, and `Scene` holds a page's scroll scene |
+| `src/scripts/motion.ts` | Their motion: the hero's entrance, and the loader that hands each scene GSAP |
+| `public/moments/` | The scripts that run each scene, one folder each |
 | `astro.config.mjs` | Site settings and the sidebar, listed by hand |
 | `src/consts.mjs` | The site's address, the app's address, the source address and the docs' first page |
 | `src/stars.mjs` | Fetches the repository's star count for the header, once per build |
@@ -51,8 +52,10 @@ A picture of the app goes in with `<Screenshot name="messages-list" alt="..." />
 `/` is the home page, and `/ai-agents/`, `/security/` and `/self-hosting/` say what Whatomato does for each subject, linking into the docs for the details. They are Astro pages in `src/pages/` with their own layout, so Starlight's sidebar and search stay with the docs. They keep the docs' theme choice, under the same `starlight-theme` key.
 
 - Every claim on them comes from the docs or the code. Show UI labels in bold as the app shows them, and keep the copy plain: no prices, customer counts, quotes or figures the code doesn't set.
-- Each section is one screen tall at desktop width and shows a picture of the app from the demo, as `<Pic name="..." alt="..." width={...} />` inside a `.shot.frame`. The new shots in [screenshots/README.md](screenshots/README.md) are the ones these pages use.
-- Each page has one moving part, which rests under reduced motion, and on a phone unless its script runs there. Its element carries `data-moment` with the part's name, and its script is `public/moments/<name>/moment.js`.
+- Keep them short, so each reads in under 30 seconds: a heading of six words at most, then one sentence or three short rows. Detail goes in the docs, with a link.
+- Each section is one or two screens tall at desktop width and shows a picture of the app from the demo, or the commands it describes, as `<Pic name="..." alt="..." width={...} />` inside a `.shot`. The new shots in [screenshots/README.md](screenshots/README.md) are the ones these pages use.
+- The hero enters once on load, and section headings rise word by word as they come up the screen, on a CSS scroll timeline. Each page has one scroll scene, whose element carries `data-moment` with its name; its script is `public/moments/<name>/moment.js`, which `src/scripts/motion.ts` loads with GSAP. GSAP loads on these pages only, never on the docs.
+- Everything stands still under reduced motion and reads whole without JavaScript. Below 1024px wide a scene is a list of steps, each with its picture.
 - A new page passes `title`, `description` and its closing heading to the layout, and gets a link in the layout's `pages` list.
 
 The docs' title links **Whatomato** to `/` and **Docs** to `DOCS_PATH` in `src/consts.mjs`.

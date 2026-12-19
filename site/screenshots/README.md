@@ -181,8 +181,8 @@ The home, AI agents, security and self-hosting pages show the app in a window, w
 over it, and sections of the app narrower than the docs' shots so their text stays readable. Run
 `./browser.sh m set viewport 440 1000 2` before the cards, `./browser.sh m set viewport 560 1000 2`
 before the narrow sections, and `./browser.sh m set viewport 1200 1000 2` after them.
-`approval-card`, `approval-schedule-card` and `approval-edit-narrow` come with a 48px margin of the
-page around them: take it off each file with
+`approval-card`, `approval-schedule-card`, `approval-narrow` and `approval-edit-narrow` come with a
+48px margin of the page around them: take it off each file with
 `magick <file> -shave 48x48 -define webp:lossless=true -define webp:method=6 <file>`.
 
 | Name | Set-up | Target |
@@ -196,8 +196,10 @@ page around them: take it off each file with
 | `approval-schedule-card` | The same page. | `article:last-of-type` |
 | `passkeys-card` | At 440 wide, `/settings`. | `region:Passkeys` |
 | `connect-app-narrow` | At 560 wide, `/agents`. | `region:Connect an app that signs in` |
-| `presets-narrow` | At 560 wide, `/agents/new`, with `Cursor` typed as the name. | `region:What it may do` |
-| `chats-narrow` | The same page: **Only selected chats**, add **Product Team** under **Add a chat**, set it to **Yes**, 5 a day, note `Work chat. Keep it short.`. | `region:Chats` |
-| `approval-edit-narrow` | At 560 wide, `/agents`, **Edit** on the request to **Sam Taylor**. Press **Undo edits** afterwards. | `article:first-of-type` |
-| `password-narrow` | At 560 wide, `/settings`. | `region:Password` |
-| `about-narrow` | The same page. | `region:About` |
+| `chats-narrow` | At 560 wide, `/agents/new`, with `Cursor` typed as the name: **Only selected chats**, add **Product Team** under **Add a chat**, set it to **Yes**, 5 a day, note `Work chat. Keep it short.`. | `region:Chats` |
+| `approval-narrow` | At 560 wide, `/agents`, the request to **Sam Taylor**. | `article:first-of-type` |
+| `approval-edit-narrow` | The same page, **Edit** on that request. Press **Undo edits** afterwards. | `article:first-of-type` |
+| `history-narrow` | At 560 wide, `/history`. Crop both files to the two days after **Yesterday**, from the first one's heading to the line under the second, the whole width: with the seed as it is, `magick <file> -crop 1120x646+0+914 +repage -define webp:lossless=true -define webp:method=6 <file>`. | `page` |
+
+The approval cards and the narrow request shots show one request, so take them in one sitting: its
+time is the time the demo was seeded.
