@@ -95,12 +95,30 @@ const github =
     {/* The docs' own key, so a theme chosen on either side holds on the other; inlined to paint once */}
     <script is:inline>
       ;(() => {
-        const stored = localStorage.getItem('starlight-theme')
-        const theme = stored || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark'
+        const root = document.documentElement
+        let stored = ''
+        try {
+          stored = localStorage.getItem('starlight-theme') || ''
+        } catch {}
+        const chosen = stored === 'light' || stored === 'dark'
+        root.dataset.theme = chosen ? stored : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        // A theme chosen by hand outranks the system's for the screenshots' dark sources, set as the parser adds them
+        if (chosen) {
+          const media = stored === 'dark' ? 'all' : 'not all'
+          const set = (node) => {
+            if (node.nodeType !== 1) return
+            if (node.matches('source[data-scheme]')) node.media = media
+            else for (const source of node.querySelectorAll('source[data-scheme]')) source.media = media
+          }
+          const watch = new MutationObserver((records) => {
+            for (const record of records) record.addedNodes.forEach(set)
+          })
+          watch.observe(root, { childList: true, subtree: true })
+          addEventListener('DOMContentLoaded', () => watch.disconnect())
+        }
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          document.documentElement.classList.add('m-enter')
-          setTimeout(() => document.documentElement.classList.add('m-entered'), 700)
+          root.classList.add('m-enter')
+          setTimeout(() => root.classList.add('m-entered'), 700)
         }
       })()
     </script>

@@ -19,6 +19,11 @@ function applyTheme(theme: Theme) {
   const scheme =
     theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme
   root.dataset.theme = scheme
+  // Each screenshot's dark source follows the theme on screen, so only that scheme's file is fetched
+  const media = theme === 'auto' ? '(prefers-color-scheme: dark)' : theme === 'dark' ? 'all' : 'not all'
+  for (const source of document.querySelectorAll<HTMLSourceElement>('source[data-scheme="dark"]')) {
+    if (source.media !== media) source.media = media
+  }
   for (const select of document.querySelectorAll<HTMLSelectElement>('[data-theme-select]')) {
     select.value = theme
   }

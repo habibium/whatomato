@@ -9,16 +9,19 @@ interface Props {
   /** The widest the picture is shown, in CSS pixels */
   width: number
   class?: string
+  /** On the first screen: fetched at once rather than as it nears the screen */
   eager?: boolean
+  /** The first screen's main picture, fetched ahead of the rest */
+  priority?: boolean
 }
 
 const files = import.meta.glob<{ default: ImageMetadata }>('../../assets/screenshots/*.webp', {
   eager: true,
 })
 
-const { name, alt, width, class: className, eager = false } = Astro.props
+const { name, alt, width, class: className, eager = false, priority = false } = Astro.props
 
-const shots = await Promise.all(
+const [light, dark] = await Promise.all(
   (['light', 'dark'] as const).map(async (scheme) => {
     const file = files[`../../assets/screenshots/${name}.${scheme}.webp`]
     if (!file) throw new Error(`src/assets/screenshots has no ${name}.${scheme}.webp`)
@@ -29,22 +32,29 @@ const shots = await Promise.all(
       getImage({ src: image, width: shown }),
       getImage({ src: image, width: Math.min(shown * 2, image.width) }),
     ])
-    return { scheme, small, sharp }
+    return { small, srcset: `${small.src} 1x, ${sharp.src} 2x` }
   }),
 )
 ---
 
-{
-  shots.map(({ scheme, small, sharp }) => (
-    <img
-      class:list={[scheme, className]}
-      src={small.src}
-      srcset={`${small.src} 1x, ${sharp.src} 2x`}
-      width={small.attributes.width}
-      height={small.attributes.height}
-      alt={alt}
-      loading={eager ? 'eager' : 'lazy'}
-      decoding="async"
-    />
-  ))
-}
+{/* One element per shot, so only the scheme on screen is fetched; the layout's theme script retargets the source when a theme is chosen by hand */}
+<picture>
+  <source
+    media="(prefers-color-scheme: dark)"
+    srcset={dark.srcset}
+    width={dark.small.attributes.width}
+    height={dark.small.attributes.height}
+    data-scheme="dark"
+  />
+  <img
+    class={className}
+    src={light.small.src}
+    srcset={light.srcset}
+    width={light.small.attributes.width}
+    height={light.small.attributes.height}
+    alt={alt}
+    loading={eager ? 'eager' : 'lazy'}
+    fetchpriority={priority ? 'high' : undefined}
+    decoding={eager ? undefined : 'async'}
+  />
+</picture>
