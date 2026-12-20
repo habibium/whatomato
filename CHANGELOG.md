@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.2] - 2026-12-20
+
+### Features
+
+- **web:** Link to the website from the side navigation (9539f18)
+- **web:** Take the logo on the sign-in and sign-up pages to the home page (e26fd71)
+- **site:** Show signed-in visitors the home page when a link brings them to it (b0152bc)
+
+### Bug Fixes
+
+- **site:** Ignore the generated changelog page again (f4a8346)
+- **web:** Open the installed app at /messages (55dd08e)
+
+### Documentation
+
+- **site:** Retake the app window shots with the Website link (6cfcea8)
+
 ## [0.11.1] - 2026-12-20
 
 ### Features
