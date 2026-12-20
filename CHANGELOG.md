@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.1] - 2026-12-20
+
+### Features
+
+- **server:** Send / with a query string to plain / (6ccbad1)
+- **site:** Move the marketing pages to the app's host, leaving the docs host to the docs (0588b86)
+
+### Documentation
+
+- Say where the marketing pages are built, served and deployed (53399e1)
+
 ## [0.11.0] - 2026-12-20
 
 ### Features
