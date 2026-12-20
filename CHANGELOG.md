@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.11.0] - 2026-12-20
+
+### Features
+
+- **site:** Add a layout for pages outside the docs (743a30f)
+- **site:** Add a home page at / (9d05c66)
+- **site:** Add an AI agents page (ba892c4)
+- **site:** Add a security page (1886ea4)
+- **site:** Add a self-hosting page (bd28cc5)
+- **site:** Run each page's moment from its own module (e2b06d4)
+- **site:** Add a share image for the new pages (1e9df7c)
+- **site:** Add word-by-word headings, a scroll scene and GSAP motion to the pages outside the docs (a35913d)
+- **site:** Cut the home page to a hero, an approval scene and two short sections (7ee0b03)
+- **site:** Cut the AI agents page to a setup scene, the limits and the command (e9fd8e9)
+- **site:** Cut the security page to one statement and two short sections (06cb651)
+- **site:** Cut the self-hosting page to a Compose scene and the requirements (d6ef9b4)
+- **web:** Send / to the app when signed in and to sign-in otherwise (85a9cfc)
+- **web:** Ask for the password twice when signing up (7f4330c)
+
+### Bug Fixes
+
+- **site:** Fit the new pages to phone widths and readable contrast (28ed55a)
+- **site:** Name the product in headings and give every section a picture (e335b81)
+- **site:** Mark screenshot frames so they count as the section's picture (1698d34)
+- **site:** Keep sections between 1024 and 1279 filled, and two screens on phones where they stack (17d9d44)
+- **site:** Keep the schedules and hosting sections near one screen on phones (6f5395b)
+- **site:** Keep a picture in the hosting section on phones (e52e651)
+- **site:** Keep the space before inline labels and links (bea5c2a)
+- **site:** Let the agent steps grow with their pictures on phones (ae0cbfe)
+- **site:** Fetch only the screenshot of the theme on screen (87663b9)
+- **site:** Say the hosted instance runs the image you would host, not that an account moves (d01cee4)
+- **site:** Say HTTPS and SMTP are needed past a local trial (5c7f719)
+
+### Performance
+
+- **site:** Lazy-load the footer mark and the hero cards (8cfa7ac)
+
+### Refactoring
+
+- **site:** Share the star count script (29ef67c)
+- **site:** Mount the moments by data-moment and load their modules (d5de080)
+
+### Documentation
+
+- **site:** Add app window and card shots for the new pages (b0250db)
+- **site:** Add narrow shots of agent, password and about sections (1441102)
+- **site:** Add a shot of the password prompt before linking (2d5123d)
+- **site:** Describe the home page and the pages outside the docs (831c8dc)
+- **site:** List the shots the new pages use (c1ea4ae)
+- Point agents at the pages outside the docs (16c5535)
+- **site:** Say a passkey copies no kept messages to an agent (25848f4)
+- **site:** Retake the approval cards and add narrow request and History shots (1d2d66d)
+- **site:** Describe the shorter pages, their motion and the new shots (143941f)
+- Confirm the password when creating an account (04bf54a)
+
+### Maintenance
+
+- **site:** Add the Gabarito font (99b0d6d)
+- **site:** Fit row lists, terminals and screenshot frames to their content (c6b6dd1)
+- **site:** Wrap code on phones and mark standalone links as tap targets (66c0e67)
+- **site:** Add GSAP for the pages outside the docs (b36607a)
+
 ## [0.10.0] - 2026-12-17
 
 ### Features
