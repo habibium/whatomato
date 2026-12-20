@@ -32,6 +32,7 @@ import {
   Bot,
   CalendarClock,
   FileText,
+  Globe,
   History,
   Settings,
   Smartphone,
@@ -42,7 +43,7 @@ import { Wordmark } from '@/components/wordmark'
 import { agentsQuery } from '@/lib/agents'
 import { turnOffPush } from '@/lib/push'
 import { HOME_HREF, SIGNIN_HREF, setSessionUser } from '@/lib/session'
-import { DOCS_URL } from '@/lib/source'
+import { DOCS_URL, WEBSITE_URL } from '@/lib/source'
 import { CONNECTION_DOTS, formatPhoneNumber, statusQuery } from '@/lib/whatsapp'
 
 const WORK = [
@@ -222,6 +223,13 @@ function AppNav() {
           label="Docs"
           href={DOCS_URL}
           icon={BookOpen}
+          endContent={<ArrowUpRight size={14} aria-hidden />}
+        />
+        {/* A full address, which the router leaves to the browser: the website answers it, not the app's `/` */}
+        <SideNavItem
+          label="Website"
+          href={WEBSITE_URL}
+          icon={Globe}
           endContent={<ArrowUpRight size={14} aria-hidden />}
         />
       </SideNavSection>
