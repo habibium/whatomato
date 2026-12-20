@@ -1,7 +1,8 @@
 {
+  "id": "/",
   "name": "Whatomato",
   "short_name": "Whatomato",
-  "start_url": "/",
+  "start_url": "/messages",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
