@@ -12,10 +12,13 @@ its layout and deployment.
 
 - Pages are Markdown in `site/src/content/docs`, and the sidebar is listed by hand in
   `site/astro.config.mjs`. A new page needs an entry there.
-- The home page and the pages about agents, security and self-hosting are Astro pages in
-  `site/src/pages`, outside Starlight, styled by `site/src/styles/marketing.css`. They take only
-  claims the docs or the code back, and every section shows a picture of the app from the demo or
-  the commands it describes. Their motion runs on GSAP, which loads on those pages only.
+- The home page and the pages about agents, security and self-hosting are their own Astro build in
+  `site/marketing` (`site/astro.marketing.config.mjs`), served on the app's host,
+  whatomato.habibium.com; docs.whatomato.habibium.com holds only the docs. They take only claims
+  the docs or the code back, and every section shows a picture of the app from the demo or the
+  commands it describes. Their motion runs on GSAP, which loads on those pages only. Their links into
+  the docs are full addresses from `docsUrl()` in `site/src/consts.mjs`, and a new page needs a
+  route in `site/wrangler.marketing.jsonc`, or the app answers its address.
 - Use `.md`. Use `.mdx` only for a page that needs a component (`Steps`, `Tabs`, `Screenshot`), and
   keep `{{variables}}` inside code there, since MDX reads a bare `{` as an expression.
 - A picture of the app is `<Screenshot name="..." alt="..." />`, which shows the light or dark file
@@ -33,7 +36,7 @@ its layout and deployment.
   values. No Tailwind, no eyebrows, hover styles inside `@media (hover: hover)`.
 - `site/src/content/docs/reference/changelog.md` is written from `CHANGELOG.md` at build time. Don't
   edit or commit it.
-- Commands: `just docs` to preview, `just check-site` for what CI runs.
+- Commands: `just docs` and `just marketing` to preview, `just check-site` for what CI runs.
 
 ## Project conventions
 
