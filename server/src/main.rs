@@ -8,7 +8,8 @@ use axum::{
     Extension, Router,
     extract::Request,
     http::{HeaderValue, header},
-    response::Response,
+    middleware::{self, Next},
+    response::{IntoResponse, Redirect, Response},
 };
 use server::{
     ClientIpHeader, PwnedPasswords, RateLimits,
@@ -177,6 +178,7 @@ fn web_pages(web_dir: &Path) -> Router {
         .fallback(index);
     Router::new()
         .fallback_service(web)
+        .layer(middleware::from_fn(bare_root))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-cache"),
@@ -190,6 +192,15 @@ fn web_pages(web_dir: &Path) -> Router {
             header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
         ))
+}
+
+/// The hosted instance's home page answers `/` at the edge, where a route can't match a query string,
+/// so `/?fbclid=…` from a shared link goes to plain `/`. The app's own `/` ignores a query anyway.
+async fn bare_root(request: Request, next: Next) -> Response {
+    if request.uri().path() == "/" && request.uri().query().is_some() {
+        return Redirect::to("/").into_response();
+    }
+    next.run(request).await
 }
 
 fn compression() -> CompressionLayer<impl Predicate> {
@@ -262,4 +273,43 @@ async fn with_inbox(
     // Before any account connects, so its first messages aren't dropped as unreadable
     inbox.readers().reload(pool).await?;
     Ok(context.with_inbox(inbox))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode, header},
+        middleware,
+    };
+    use tower::ServiceExt;
+
+    use super::bare_root;
+
+    async fn get(uri: &str) -> (StatusCode, Option<String>) {
+        let app = Router::new()
+            .fallback(|| async { "page" })
+            .layer(middleware::from_fn(bare_root));
+        let response = app
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_owned());
+        (response.status(), location)
+    }
+
+    #[tokio::test]
+    async fn the_root_drops_its_query_and_other_pages_keep_theirs() {
+        assert_eq!(
+            get("/?fbclid=1").await,
+            (StatusCode::SEE_OTHER, Some("/".into()))
+        );
+        assert_eq!(get("/?").await, (StatusCode::SEE_OTHER, Some("/".into())));
+        assert_eq!(get("/").await, (StatusCode::OK, None));
+        assert_eq!(get("/verify-email?token=t").await, (StatusCode::OK, None));
+    }
 }
