@@ -30,7 +30,7 @@ Run these from the repository root.
 | `marketing/components/` | Their pieces: `Pic` shows a screenshot pair as one picture, `Words` splits a heading into words that rise, and `Scene` holds a page's scroll scene |
 | `marketing/scripts/motion.ts` | Their motion: the hero's entrance, and the loader that hands each scene GSAP |
 | `marketing/public/moments/` | The scripts that run each scene, one folder each |
-| `marketing/worker.ts` | Sends a signed-in browser from `/` on to the app |
+| `marketing/worker.ts` | Sends a signed-in browser from `/` on to the app, unless a link on these pages, in the app or in the docs brought it |
 | `astro.config.mjs` | The docs' settings and the sidebar, listed by hand |
 | `astro.marketing.config.mjs` | The marketing pages' settings: their source in `marketing/`, their build in `dist-marketing/` |
 | `src/consts.mjs` | The docs' address, the app's address, where **Open app** goes, the source address and the docs' first page |
@@ -62,7 +62,7 @@ A picture of the app goes in with `<Screenshot name="messages-list" alt="..." />
 `/` is the home page, and `/ai-agents/`, `/security/` and `/self-hosting/` say what Whatomato does for each subject, linking into the docs for the details. They are their own Astro build in `marketing/`, served on the app's host, so the docs' host holds only the docs. They keep the app's theme choice, under its `wa-color-scheme` key.
 
 - Their links into the docs cross hosts, so each is a full address from `docsUrl()` in `src/consts.mjs`. No build checks those, so open a new one once.
-- On the app's host the app answers every path these pages don't. A browser signed in to the app that asks for `/` goes straight to the app, and the app sends `/?…` to `/`, since a Cloudflare route can't match a query string.
+- On the app's host the app answers every path these pages don't. A browser signed in to the app that opens `/` itself, or from another site's link, goes straight to the app; a link on these pages, the app's **Website** or the docs' title shows it the home page, which the worker tells apart by `Sec-Fetch-Site`. The app sends `/?…` to `/`, since a Cloudflare route can't match a query string.
 
 - Every claim on them comes from the docs or the code. Show UI labels in bold as the app shows them, and keep the copy plain: no prices, customer counts, quotes or figures the code doesn't set.
 - Keep them short, so each reads in under 30 seconds: a heading of six words at most, then one sentence or three short rows. Detail goes in the docs, with a link.
@@ -93,6 +93,6 @@ Deploys run in the GitHub environment `docs`, which only `main` and `v*` tags ma
 
 The first deploy creates the docs' Worker, the DNS record for the host in `wrangler.jsonc` and its certificate. The marketing Worker's routes need no record of their own: the app's host is already proxied by Cloudflare, and the same token may edit routes in the zone.
 
-To serve the docs from another address, change `DOCS_URL` in `src/consts.mjs`, the route in `wrangler.jsonc`, the environment's `url` in the workflow and `DOCS_URL` in `web/src/lib/source.ts` together. The app's host is `APP_URL` in `src/consts.mjs` and the routes in `wrangler.marketing.jsonc`.
+To serve the docs from another address, change `DOCS_URL` in `src/consts.mjs`, the route in `wrangler.jsonc`, the environment's `url` in the workflow and `DOCS_URL` in `web/src/lib/source.ts` together. The app's host is `APP_URL` in `src/consts.mjs`, the routes in `wrangler.marketing.jsonc` and `WEBSITE_URL` in `web/src/lib/source.ts`.
 
 To deploy from your own machine instead: `pnpm --dir site run deploy` and `pnpm --dir site run deploy:marketing`, after `pnpm --dir site exec wrangler login`.
