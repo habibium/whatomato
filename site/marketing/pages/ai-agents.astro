@@ -1,9 +1,9 @@
 ---
-import Pic from '../components/marketing/Pic.astro'
-import Scene from '../components/marketing/Scene.astro'
-import Words from '../components/marketing/Words.astro'
+import Pic from '../components/Pic.astro'
+import Scene from '../components/Scene.astro'
+import Words from '../components/Words.astro'
 import Marketing from '../layouts/Marketing.astro'
-import { APP_URL } from '../consts.mjs'
+import { OPEN_APP_URL, docsUrl } from '../../src/consts.mjs'
 
 const steps = [
   {
@@ -53,7 +53,7 @@ const cli = [
         <div class="hero__c">
           <h1 id="hero-h" aria-label="WhatsApp MCP, with your approval"><Words text="WhatsApp MCP, with your approval" /></h1>
           <p class="hero__lead">Up to 20 agents can send from your number. By default, you approve each message.</p>
-          <a class="btn btn--primary" href={APP_URL}>Open app</a>
+          <a class="btn btn--primary" href={OPEN_APP_URL}>Open app</a>
         </div>
         <div class="hero__frame">
           <div class="hero__window">
@@ -76,7 +76,7 @@ const cli = [
     id="steps"
     heading="Agent connections in three steps"
     steps={steps}
-    more={{ href: '/agents/connect/', label: 'Read how to connect' }}
+    more={{ href: docsUrl('/agents/connect/'), label: 'Read how to connect' }}
   />
 
   <section id="limits" aria-labelledby="limits-h">

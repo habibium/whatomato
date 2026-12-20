@@ -1,7 +1,7 @@
 ---
 import { Icon } from '@astrojs/starlight/components'
 
-import { APP_URL, SOURCE_URL } from '../consts.mjs'
+import { OPEN_APP_URL, SOURCE_URL } from '../consts.mjs'
 import { REPO, stars } from '../stars.mjs'
 
 const count = await stars
@@ -17,7 +17,7 @@ const count = await stars
     <span class="sr-only"> stars</span>
   </span>
 </a>
-<a class="cta app" href={APP_URL}>Open app</a>
+<a class="cta app" href={OPEN_APP_URL}>Open app</a>
 
 <script>
   import '../scripts/stars'

@@ -1,25 +1,22 @@
 // @ts-check
-import { readFileSync } from 'node:fs'
-
 import starlight from '@astrojs/starlight'
 import { defineConfig } from 'astro/config'
 import starlightLinksValidator from 'starlight-links-validator'
 import starlightLlmsTxt from 'starlight-llms-txt'
 
+import { appVersion } from './integrations/app-version.mjs'
 import { changelog } from './integrations/changelog.mjs'
-import { SITE_URL, SOURCE_URL } from './src/consts.mjs'
-
-// openapi.json carries the Cargo workspace version, as it does for the web app
-const appVersion = JSON.parse(
-  readFileSync(new URL('../openapi.json', import.meta.url), 'utf8'),
-).info.version
+import { DOCS_PATH, DOCS_URL, SOURCE_URL } from './src/consts.mjs'
 
 const description =
   'Whatomato schedules and sends WhatsApp messages from your own number, and lets AI agents do the same within the permissions you set.'
 
+// The docs. The home page and the pages about Whatomato are astro.marketing.config.mjs.
 export default defineConfig({
-  site: SITE_URL,
+  site: DOCS_URL,
   trailingSlash: 'always',
+  // The docs have no front page; public/_redirects does the same on Cloudflare with a 301
+  redirects: { '/': DOCS_PATH },
   vite: {
     define: { __APP_VERSION__: JSON.stringify(appVersion) },
   },

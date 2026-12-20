@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "whatomato-marketing",
+  "main": "marketing/worker.ts",
+  "compatibility_date": "2026-11-18",
+  "assets": {
+    "directory": "./dist-marketing",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    // Only `/` runs the script; every other path is a free asset request
+    "run_worker_first": ["/"]
+  },
+  // The app answers every other path on its host, so these routes take only this build's pages and
+  // files. A route without `*` matches no query string (the app sends `/?…` to `/`), and one ending
+  // in `*` takes every longer path too, so none may begin an app route. A new page needs its own.
+  "routes": [
+    { "pattern": "whatomato.habibium.com/", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/ai-agents*", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/security*", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/self-hosting*", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/_astro/*", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/moments/*", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/og.jpg", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/robots.txt", "zone_name": "habibium.com" },
+    { "pattern": "whatomato.habibium.com/sitemap*", "zone_name": "habibium.com" }
+  ],
+  "workers_dev": false,
+  "preview_urls": false
+}

@@ -15,7 +15,7 @@ interface Props {
   priority?: boolean
 }
 
-const files = import.meta.glob<{ default: ImageMetadata }>('../../assets/screenshots/*.webp', {
+const files = import.meta.glob<{ default: ImageMetadata }>('../../src/assets/screenshots/*.webp', {
   eager: true,
 })
 
@@ -23,7 +23,7 @@ const { name, alt, width, class: className, eager = false, priority = false } = 
 
 const [light, dark] = await Promise.all(
   (['light', 'dark'] as const).map(async (scheme) => {
-    const file = files[`../../assets/screenshots/${name}.${scheme}.webp`]
+    const file = files[`../../src/assets/screenshots/${name}.${scheme}.webp`]
     if (!file) throw new Error(`src/assets/screenshots has no ${name}.${scheme}.webp`)
     const image = file.default
     // Shots are taken at twice their size, so half the pixels is their natural width

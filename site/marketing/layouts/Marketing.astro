@@ -1,11 +1,11 @@
 ---
-import '../styles/fonts.css'
+import '../../src/styles/fonts.css'
 import '../styles/marketing.css'
 
-import mark from '../assets/whatomato-mark.webp'
-import Words from '../components/marketing/Words.astro'
-import { APP_URL, DOCS_PATH, SITE_URL, SOURCE_URL } from '../consts.mjs'
-import { REPO, stars } from '../stars.mjs'
+import mark from '../../src/assets/whatomato-mark.webp'
+import { DOCS_PATH, OPEN_APP_URL, SOURCE_URL, docsUrl } from '../../src/consts.mjs'
+import { REPO, stars } from '../../src/stars.mjs'
+import Words from '../components/Words.astro'
 
 interface Props {
   /** The browser tab's title, which also leads the share preview */
@@ -17,7 +17,7 @@ interface Props {
 
 const { title, description, close } = Astro.props
 const path = Astro.url.pathname
-const canonical = new URL(path, SITE_URL).href
+const canonical = new URL(path, Astro.site).href
 const count = await stars
 const countText = count === null ? '' : new Intl.NumberFormat('en', { notation: 'compact' }).format(count)
 
@@ -31,33 +31,33 @@ const docs = [
   {
     heading: 'Start here',
     links: [
-      { href: DOCS_PATH, label: 'What Whatomato is' },
-      { href: '/start/quickstart/', label: 'Quickstart' },
-      { href: '/start/whatsapp-risk/', label: 'WhatsApp’s rules' },
+      { href: docsUrl(DOCS_PATH), label: 'What Whatomato is' },
+      { href: docsUrl('/start/quickstart/'), label: 'Quickstart' },
+      { href: docsUrl('/start/whatsapp-risk/'), label: 'WhatsApp’s rules' },
     ],
   },
   {
     heading: 'Use Whatomato',
     links: [
-      { href: '/guides/schedule-a-message/', label: 'Schedule a message' },
-      { href: '/guides/templates/', label: 'Templates' },
-      { href: '/guides/history/', label: 'History' },
+      { href: docsUrl('/guides/schedule-a-message/'), label: 'Schedule a message' },
+      { href: docsUrl('/guides/templates/'), label: 'Templates' },
+      { href: docsUrl('/guides/history/'), label: 'History' },
     ],
   },
   {
     heading: 'Agents',
     links: [
-      { href: '/agents/connect/', label: 'Connect an agent' },
-      { href: '/agents/permissions/', label: 'Permissions' },
-      { href: '/agents/cli/', label: 'The command line' },
+      { href: docsUrl('/agents/connect/'), label: 'Connect an agent' },
+      { href: docsUrl('/agents/permissions/'), label: 'Permissions' },
+      { href: docsUrl('/agents/cli/'), label: 'The command line' },
     ],
   },
   {
     heading: 'Self-hosting',
     links: [
-      { href: '/self-hosting/quickstart/', label: 'Docker Compose' },
-      { href: '/self-hosting/configuration/', label: 'Configuration' },
-      { href: '/self-hosting/backups/', label: 'Backups' },
+      { href: docsUrl('/self-hosting/quickstart/'), label: 'Docker Compose' },
+      { href: docsUrl('/self-hosting/configuration/'), label: 'Configuration' },
+      { href: docsUrl('/self-hosting/backups/'), label: 'Backups' },
     ],
   },
 ]
@@ -86,19 +86,19 @@ const github =
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
     <meta property="og:site_name" content="Whatomato" />
-    <meta property="og:image" content={new URL("/og.jpg", SITE_URL).href} />
+    <meta property="og:image" content={new URL("/og.jpg", Astro.site).href} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#1b1b1b" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f1f1f1" media="(prefers-color-scheme: light)" />
-    {/* The docs' own key, so a theme chosen on either side holds on the other; inlined to paint once */}
+    {/* The app's own key, as these pages share its host, so a theme chosen in either holds in both; inlined to paint once */}
     <script is:inline>
       ;(() => {
         const root = document.documentElement
         let stored = ''
         try {
-          stored = localStorage.getItem('starlight-theme') || ''
+          stored = localStorage.getItem('wa-color-scheme') || ''
         } catch {}
         const chosen = stored === 'light' || stored === 'dark'
         root.dataset.theme = chosen ? stored : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
@@ -139,7 +139,7 @@ const github =
               </a>
             ))
           }
-          <a class="nav__word" href={DOCS_PATH} data-mega-word>Docs</a>
+          <a class="nav__word" href={docsUrl(DOCS_PATH)} data-mega-word>Docs</a>
           <button class="nav__more" type="button" aria-expanded="false" aria-controls="mega" aria-label="Show the docs’ sections">
             <svg viewBox="0 0 12 12" aria-hidden="true" set:html={chevron} />
           </button>
@@ -161,7 +161,7 @@ const github =
               <span data-stars>{countText}</span><span class="sr-only"> stars</span>
             </span>
           </a>
-          <a class="btn btn--primary" href={APP_URL}>Open app</a>
+          <a class="btn btn--primary" href={OPEN_APP_URL}>Open app</a>
           <button class="nav__toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu">
             <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
           </button>
@@ -185,7 +185,7 @@ const github =
             </div>
           ))
         }
-        <a class="mega__card" href="/reference/changelog/">
+        <a class="mega__card" href={docsUrl('/reference/changelog/')}>
           <strong>Changelog</strong>
           <p>What each release changed, from the first version to v{__APP_VERSION__}.</p>
         </a>
@@ -196,8 +196,8 @@ const github =
       <div class="wrap">
         <a href="/">Home</a>
         {pages.map((page) => <a href={page.href}>{page.label}</a>)}
-        <a href={DOCS_PATH}>Docs</a>
-        <a class="btn btn--primary" href={APP_URL}>Open app</a>
+        <a href={docsUrl(DOCS_PATH)}>Docs</a>
+        <a class="btn btn--primary" href={OPEN_APP_URL}>Open app</a>
         <div class="sheet__prefs">
           <label class="theme">
             <span class="sr-only">Theme</span>
@@ -225,7 +225,7 @@ const github =
         <div class="close">
           <h2 class="reveal" aria-label={close.heading}><Words text={close.heading} /></h2>
           <p set:html={close.text} />
-          <a class="btn btn--primary btn--xl" href={APP_URL}>Open app</a>
+          <a class="btn btn--primary btn--xl" href={OPEN_APP_URL}>Open app</a>
         </div>
         <div class="directory">
           <div class="directory__name">
@@ -244,19 +244,19 @@ const github =
           <div class="directory__col">
             <h3>Docs</h3>
             <ul>
-              <li><a href="/start/quickstart/">Quickstart</a></li>
-              <li><a href="/guides/schedule-a-message/">Schedule a message</a></li>
-              <li><a href="/agents/connect/">Connect an agent</a></li>
-              <li><a href="/self-hosting/quickstart/">Docker Compose</a></li>
+              <li><a href={docsUrl('/start/quickstart/')}>Quickstart</a></li>
+              <li><a href={docsUrl('/guides/schedule-a-message/')}>Schedule a message</a></li>
+              <li><a href={docsUrl('/agents/connect/')}>Connect an agent</a></li>
+              <li><a href={docsUrl('/self-hosting/quickstart/')}>Docker Compose</a></li>
             </ul>
           </div>
           <div class="directory__col">
             <h3>Project</h3>
             <ul>
               <li><a href={SOURCE_URL}>Source code</a></li>
-              <li><a href="/reference/changelog/">Changelog</a></li>
-              <li><a href="/project/license/">Licence</a></li>
-              <li><a href="/llms.txt">llms.txt</a></li>
+              <li><a href={docsUrl('/reference/changelog/')}>Changelog</a></li>
+              <li><a href={docsUrl('/project/license/')}>Licence</a></li>
+              <li><a href={docsUrl('/llms.txt')}>llms.txt</a></li>
             </ul>
           </div>
           <p class="legal">
@@ -268,7 +268,7 @@ const github =
     </footer>
 
     <script>
-      import '../scripts/stars'
+      import '../../src/scripts/stars'
       import '../scripts/marketing'
       import '../scripts/motion'
     </script>

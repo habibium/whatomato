@@ -9,7 +9,7 @@
     "not_found_handling": "404-page"
   },
   // Cloudflare creates the DNS record and the certificate for a custom domain itself.
-  // Keep the host in step with SITE_URL in src/consts.mjs.
+  // Keep the host in step with DOCS_URL in src/consts.mjs.
   "routes": [{ "pattern": "docs.whatomato.habibium.com", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false

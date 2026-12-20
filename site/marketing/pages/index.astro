@@ -1,9 +1,9 @@
 ---
-import Pic from '../components/marketing/Pic.astro'
-import Scene from '../components/marketing/Scene.astro'
-import Words from '../components/marketing/Words.astro'
+import Pic from '../components/Pic.astro'
+import Scene from '../components/Scene.astro'
+import Words from '../components/Words.astro'
 import Marketing from '../layouts/Marketing.astro'
-import { APP_URL } from '../consts.mjs'
+import { OPEN_APP_URL, docsUrl } from '../../src/consts.mjs'
 
 const approve = [
   {
@@ -47,7 +47,7 @@ const approve = [
         <div class="hero__c">
           <h1 id="hero-h" aria-label="WhatsApp, scheduled from your number"><Words text="WhatsApp, scheduled from your number" /></h1>
           <p class="hero__lead">Whatomato sends once, every weekday or 45 minutes before sunset, with your phone asleep.</p>
-          <a class="btn btn--primary" href={APP_URL}>Open app</a>
+          <a class="btn btn--primary" href={OPEN_APP_URL}>Open app</a>
         </div>
         <div class="hero__frame">
           <div class="hero__window">
@@ -75,7 +75,7 @@ const approve = [
     id="approve"
     heading="AI agents send what you approve"
     steps={approve}
-    more={{ href: '/agents/approvals/', label: 'Read how approvals work' }}
+    more={{ href: docsUrl('/agents/approvals/'), label: 'Read how approvals work' }}
   />
 
   <section id="schedules" aria-labelledby="schedules-h">
@@ -112,7 +112,7 @@ const approve = [
           <li>It sends at most every 3 seconds.</li>
           <li>WhatsApp can ban the number.</li>
         </ul>
-        <p class="more"><a class="link" href="/start/whatsapp-risk/">Read WhatsApp’s rules</a></p>
+        <p class="more"><a class="link" href={docsUrl('/start/whatsapp-risk/')}>Read WhatsApp’s rules</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--cut">

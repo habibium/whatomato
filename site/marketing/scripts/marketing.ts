@@ -1,7 +1,7 @@
 type Theme = 'auto' | 'dark' | 'light'
 
-// Starlight's key and values, so the docs and these pages share one choice
-const THEME_KEY = 'starlight-theme'
+// The app's key and values (web/src/lib/theme.ts), as these pages share its host: one choice holds in both
+const THEME_KEY = 'wa-color-scheme'
 const root = document.documentElement
 
 const parseTheme = (value: unknown): Theme =>
@@ -28,7 +28,7 @@ function applyTheme(theme: Theme) {
     select.value = theme
   }
   try {
-    localStorage.setItem(THEME_KEY, theme === 'auto' ? '' : theme)
+    localStorage.setItem(THEME_KEY, theme === 'auto' ? 'system' : theme)
   } catch {}
 }
 

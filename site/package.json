@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev --host",
+    "dev:marketing": "astro dev --host --config astro.marketing.config.mjs",
     "build": "astro build",
+    "build:marketing": "astro build --config astro.marketing.config.mjs",
     "preview": "astro preview",
     "check": "astro check",
-    "deploy": "astro build && wrangler deploy"
+    "deploy": "astro build && wrangler deploy",
+    "deploy:marketing": "astro build --config astro.marketing.config.mjs && wrangler deploy --config wrangler.marketing.jsonc"
   },
   "dependencies": {
+    "@astrojs/sitemap": "^3.7.5",
     "@astrojs/starlight": "^0.43.1",
     "@fontsource/figtree": "^5.3.0",
     "@fontsource/gabarito": "^5.3.1",

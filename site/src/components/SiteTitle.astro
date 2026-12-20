@@ -1,12 +1,12 @@
 ---
 import mark from '../assets/whatomato-mark.webp'
-import { DOCS_PATH } from '../consts.mjs'
+import { APP_URL, DOCS_PATH } from '../consts.mjs'
 
 const { siteTitle } = Astro.locals.starlightRoute
 ---
 
 <span class="site-title">
-  <a href="/" class="home">
+  <a href={APP_URL} class="home">
     <img src={mark.src} alt="" width={mark.width} height={mark.height} />
     <span class="name" translate="no">{siteTitle}</span>
   </a>

@@ -20,14 +20,19 @@ check-web:
     pnpm --dir web lint
     pnpm --dir web gen:api --check
 
-# Type-checks the documentation site and builds it, which fails on a broken internal link
+# Type-checks the site, then builds the docs, which fails on a broken internal link, and the marketing pages
 check-site:
     pnpm --dir site check
     pnpm --dir site build
+    pnpm --dir site build:marketing
 
 # Serve the documentation site locally, reloading as pages change
 docs:
     pnpm --dir site dev
+
+# Serve the marketing pages (the app's host in production) at http://localhost:4322
+marketing:
+    pnpm --dir site dev:marketing
 
 # Regenerate openapi.json and the TypeScript API types
 gen-api:

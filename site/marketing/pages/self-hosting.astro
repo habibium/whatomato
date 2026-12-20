@@ -1,7 +1,8 @@
 ---
-import Pic from '../components/marketing/Pic.astro'
-import Scene from '../components/marketing/Scene.astro'
-import Words from '../components/marketing/Words.astro'
+import { docsUrl } from '../../src/consts.mjs'
+import Pic from '../components/Pic.astro'
+import Scene from '../components/Scene.astro'
+import Words from '../components/Words.astro'
 import Marketing from '../layouts/Marketing.astro'
 
 const compose = `services:
@@ -61,7 +62,7 @@ SMTP_URL=`
         <div class="hero__c">
           <h1 id="hero-h" aria-label="A WhatsApp scheduler you host"><Words text="A WhatsApp scheduler you host" /></h1>
           <p class="hero__lead">One Docker image for Linux and one Postgres database, free under the AGPL.</p>
-          <a class="btn btn--primary" href="/self-hosting/quickstart/">Read the Compose guide</a>
+          <a class="btn btn--primary" href={docsUrl('/self-hosting/quickstart/')}>Read the Compose guide</a>
         </div>
         <div class="hero__frame">
           <div class="hero__window">
@@ -81,7 +82,7 @@ SMTP_URL=`
     id="run"
     heading="Running Whatomato with Docker Compose"
     steps={steps}
-    more={{ href: '/self-hosting/quickstart/#the-compose-file', label: 'Read the whole compose file' }}
+    more={{ href: docsUrl('/self-hosting/quickstart/#the-compose-file'), label: 'Read the whole compose file' }}
   />
 
   <section id="needs" aria-labelledby="needs-h">
@@ -92,7 +93,7 @@ SMTP_URL=`
           <li>Docker with Compose.</li>
           <li>HTTPS and SMTP, past a local trial.</li>
         </ul>
-        <p class="more"><a class="link" href="/self-hosting/configuration/">Read the configuration</a></p>
+        <p class="more"><a class="link" href={docsUrl('/self-hosting/configuration/')}>Read the configuration</a></p>
       </div>
       <div class="split__media">
         <div

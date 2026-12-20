@@ -1,8 +1,8 @@
 ---
-import Pic from '../components/marketing/Pic.astro'
-import Words from '../components/marketing/Words.astro'
+import Pic from '../components/Pic.astro'
+import Words from '../components/Words.astro'
 import Marketing from '../layouts/Marketing.astro'
-import { APP_URL } from '../consts.mjs'
+import { OPEN_APP_URL, docsUrl } from '../../src/consts.mjs'
 
 const sealed = 'A database dump with the server’s encryption key can’t read your kept messages.'
 ---
@@ -21,7 +21,7 @@ const sealed = 'A database dump with the server’s encryption key can’t read 
         <div class="hero__c">
           <h1 id="hero-h" aria-label="Security for your WhatsApp number"><Words text="Security for your WhatsApp number" /></h1>
           <p class="hero__lead">Passkeys and 6-digit codes guard the sign-in. Kept messages are sealed to your password.</p>
-          <a class="btn btn--primary" href={APP_URL}>Open app</a>
+          <a class="btn btn--primary" href={OPEN_APP_URL}>Open app</a>
         </div>
         <div class="hero__frame">
           <div class="hero__window">
@@ -93,7 +93,7 @@ const sealed = 'A database dump with the server’s encryption key can’t read 
           <li>Before connecting or changing an agent.</li>
           <li>Before changing two-step verification.</li>
         </ul>
-        <p class="more"><a class="link" href="/guides/account-security/#when-your-password-is-asked-for-again">Read when it asks</a></p>
+        <p class="more"><a class="link" href={docsUrl('/guides/account-security/#when-your-password-is-asked-for-again')}>Read when it asks</a></p>
       </div>
       <div class="split__media">
         <div class="shot shot--cut shot--phone-whole">

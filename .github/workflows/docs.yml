@@ -1,8 +1,8 @@
 name: Docs
 
-# Every change to the docs is built; only a stable release publishes them, so the live docs
-# describe the version people can run. Run it by hand on main to publish a docs fix early, or on
-# a tag to publish that release again.
+# Every change to the site is built: the docs, and the marketing pages served on the app's host.
+# Only a stable release publishes them, so the live docs describe the version people can run. Run it
+# by hand on main to publish a docs fix early, or on a tag to publish that release again.
 on:
   push:
     branches: [main]
@@ -49,6 +49,9 @@ jobs:
         env:
           # the header's star count; GitHub limits unauthenticated calls per runner address
           GITHUB_TOKEN: ${{ github.token }}
+      - run: pnpm --dir site build:marketing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   deploy:
     name: Build & deploy
@@ -84,7 +87,19 @@ jobs:
       - run: pnpm --dir site build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - name: Deploy to Cloudflare
+      - run: pnpm --dir site build:marketing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # First, so a failed deploy here leaves the docs as they were
+      - name: Deploy the marketing pages to Cloudflare
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          packageManager: pnpm
+          command: deploy --config wrangler.marketing.jsonc
+      - name: Deploy the docs to Cloudflare
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
