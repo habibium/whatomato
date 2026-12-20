@@ -52,17 +52,11 @@ const styles = stylex.create({
 
 interface SiteFrameProps {
   action?: ReactNode
-  /** Where the wordmark leads. */
-  homeHref?: string
   children: ReactNode
 }
 
 /** One chrome for every page: wordmark, a single header action, quiet footer. */
-export function SiteFrame({
-  action,
-  homeHref = '/',
-  children,
-}: SiteFrameProps) {
+export function SiteFrame({ action, children }: SiteFrameProps) {
   return (
     <Layout
       height="auto"
@@ -77,7 +71,8 @@ export function SiteFrame({
             vAlign="center"
             xstyle={styles.headerRow}
           >
-            <Link href={homeHref} color="primary" xstyle={styles.brand}>
+            {/* A page load, not the router's `/`, so the hosted instance's home page answers it */}
+            <Link as="a" href="/" color="primary" xstyle={styles.brand}>
               <Wordmark />
             </Link>
             {action}
