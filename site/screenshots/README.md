@@ -172,8 +172,8 @@ Browser `b` starts signed out.
 | `agent-new-expiry` | The same page. | `region:Expiry` |
 | `agent-key` | Create the connection and confirm the password. Capture the page that shows the new key. | `page` |
 | `agent-overview` | `/agents`, then open **Morning briefing**. | `region:Overview` |
-| `agent-replace-key` | The same page. | `region:Replace the key` |
 | `agent-revoke` | Press **Revoke** there and capture the confirmation. Then cancel. | `dialog` |
+| `agent-replace-key` | `/agents`, then open **Old laptop**, the one with an expiry date. Press **Replace the key**, capture the dialog, then cancel. | `dialog` |
 
 ### Pages outside the docs (browser `m`, signed in as maya)
 
