@@ -12,6 +12,9 @@ export type AgentKeyIssued = components['schemas']['AgentKeyIssued']
 export type ConnectionStatus = components['schemas']['ConnectionStatus']
 export type PresetID = components['schemas']['Preset']
 
+/** The longest an access key can be set to last. */
+export const EXPIRY_DAYS_MAX = 365
+
 // Slow enough to be free, fast enough that a waiting approval shows up while the tab sits open
 const OVERVIEW_POLL_MS = 60_000
 

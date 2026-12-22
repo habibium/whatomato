@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { Banner } from '@astryxdesign/core/Banner'
 import { Button } from '@astryxdesign/core/Button'
@@ -78,6 +79,8 @@ interface ConfirmPasswordDialogProps {
    * `confirmed`.
    */
   onConfirm: (reauth: Reauth) => Promise<ConfirmOutcome>
+  /** What else the change needs to know, asked above the password. */
+  children?: ReactNode
 }
 
 /**
@@ -123,6 +126,7 @@ function ConfirmPasswordForm({
   confirmLabel,
   confirmVariant = 'primary',
   onConfirm,
+  children,
   passkey,
   onClose,
 }: ConfirmPasswordFormProps) {
@@ -193,6 +197,7 @@ function ConfirmPasswordForm({
           <LayoutContent>
             <VStack gap={4}>
               {problem ? <ConfirmProblemBanner problem={problem} /> : null}
+              {children}
               <FormLayout defaultOptionality="required">
                 <form.Field name="password">
                   {(field) => (

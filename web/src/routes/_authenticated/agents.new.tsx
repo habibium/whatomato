@@ -36,7 +36,7 @@ import { PageHeading } from '@/components/page-heading'
 import { SettingsSection } from '@/components/settings-section'
 import { cleanGrant } from '@/lib/agent-grant'
 import type { Grant } from '@/lib/agent-grant'
-import { agentsQuery, presetsQuery } from '@/lib/agents'
+import { EXPIRY_DAYS_MAX, agentsQuery, presetsQuery } from '@/lib/agents'
 import type { AgentKeyIssued, AgentPreset } from '@/lib/agents'
 import { toFieldErrors, toFieldStatus } from '@/lib/form-errors'
 import { retryAfterSeconds } from '@/lib/retry-after'
@@ -51,7 +51,6 @@ export const Route = createFileRoute('/_authenticated/agents/new')({
 
 const DEFAULT_PRESET = 'ask_before_sending'
 const NAME_MAX = 60
-const DAYS_MAX = 365
 
 const schema = z
   .object({
@@ -68,12 +67,15 @@ const schema = z
     const days = values.expires_in_days
     if (
       values.expiry === 'days' &&
-      (days === null || !Number.isInteger(days) || days < 1 || days > DAYS_MAX)
+      (days === null ||
+        !Number.isInteger(days) ||
+        days < 1 ||
+        days > EXPIRY_DAYS_MAX)
     ) {
       context.addIssue({
         code: 'custom',
         path: ['expires_in_days'],
-        message: `Enter a number of days from 1 to ${DAYS_MAX}`,
+        message: `Enter a number of days from 1 to ${EXPIRY_DAYS_MAX}`,
       })
     }
   })
@@ -350,7 +352,7 @@ function CreateForm({ presets, onCreated }: CreateFormProps) {
                     width={240}
                     units="days"
                     min={1}
-                    max={DAYS_MAX}
+                    max={EXPIRY_DAYS_MAX}
                     isIntegerOnly
                     isWheelEnabled={false}
                     value={field.state.value}

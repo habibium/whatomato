@@ -37,6 +37,7 @@ import { api } from '@/api/client'
 import { ActivityLog } from '@/components/agent-activity-log'
 import { KeyIssued } from '@/components/agent-key-issued'
 import { PermissionEditor } from '@/components/agent-permissions'
+import { ReplaceKeyDialog } from '@/components/agent-replace-key-dialog'
 import { AgentSetupSteps } from '@/components/agent-setup-steps'
 import { AppFrame } from '@/components/app-frame'
 import { BackLink } from '@/components/back-link'
@@ -275,33 +276,6 @@ function ConnectionDetails({
     return 'confirmed'
   }
 
-  const rotate = async (reauth: Reauth): Promise<ConfirmOutcome> => {
-    const failed = "Couldn't replace the key."
-    let result
-    try {
-      result = await api.POST('/api/agents/{id}/rotate-key', {
-        params: { path: { id: connection.id } },
-        body: reauth,
-      })
-    } catch {
-      setProblem(connectionProblem(failed))
-      return 'confirmed'
-    }
-    if (result.data) {
-      await refresh()
-      onKeyIssued(result.data)
-      return 'confirmed'
-    }
-    const { response, error } = result
-    if (response.status === 429) {
-      return { kind: 'rate-limited', retryAfter: retryAfterSeconds(response) }
-    }
-    const reauthProblem = toReauthProblem(error)
-    if (reauthProblem) return reauthProblem
-    setProblem(toWriteProblem(result, failed))
-    return 'confirmed'
-  }
-
   const revoke = async (deleteSchedules: boolean) => {
     const failed = `Couldn't revoke ${connection.name}.`
     setProblem(null)
@@ -343,6 +317,7 @@ function ConnectionDetails({
 
   const canToggle =
     connection.status === 'active' || connection.status === 'paused'
+  const isExpired = connection.status === 'expired'
   const dot = STATUS_DOTS[connection.status]
 
   return (
@@ -351,7 +326,13 @@ function ConnectionDetails({
         title={connection.name}
         lede={headline(connection, presets)}
         actions={
-          canToggle ? (
+          isExpired ? (
+            <Button
+              label="Replace the key"
+              variant="primary"
+              clickAction={() => setDialog('rotate')}
+            />
+          ) : canToggle ? (
             <Button
               label={connection.status === 'paused' ? 'Resume' : 'Pause'}
               variant={connection.status === 'paused' ? 'primary' : 'secondary'}
@@ -539,12 +520,12 @@ function ConnectionDetails({
 
       <Divider />
 
-      {connection.signed_in ? null : (
+      {connection.signed_in || isExpired ? null : (
         <>
           <SettingsSection
             id="replace-key"
             title="Replace the key"
-            description="For a key that leaked or was lost. The old key stops working at once, and every agent using it is refused until you give it the new one."
+            description="For a key that leaked or was lost, or to change when it expires. The old key stops working at once, and every agent using it is refused until you give it the new one."
           >
             <HStack>
               <Button
@@ -586,16 +567,14 @@ function ConnectionDetails({
         confirmLabel="Save permissions"
         onConfirm={saveGrant}
       />
-      <ConfirmPasswordDialog
+      <ReplaceKeyDialog
+        connection={connection}
         isOpen={dialog === 'rotate'}
         onOpenChange={(isOpen) => {
           if (!isOpen) setDialog(null)
         }}
-        title="Replace the access key?"
-        description={`The key ending ${connection.key_hint} stops working as soon as you confirm. You’ll see the new key once. Enter your password to copy messages it may read onto the new key. A passkey replaces the key and leaves those messages unreadable to it.`}
-        confirmLabel="Replace the key"
-        confirmVariant="destructive"
-        onConfirm={rotate}
+        onIssued={onKeyIssued}
+        onProblem={setProblem}
       />
       <RevokeDialog
         isOpen={dialog === 'revoke'}
@@ -628,7 +607,7 @@ function headline(
     case 'paused':
       return 'Paused. The agent is refused, and the messages it scheduled don’t go out, until you resume it.'
     case 'expired':
-      return 'Expired. The agent is refused and the messages it scheduled don’t go out. An expired connection can’t be renewed: revoke it and create a new one.'
+      return 'Expired. The agent is refused and the messages it scheduled don’t go out. Replace its key to bring it back.'
     case 'unusable':
       return 'Its permissions can’t be read, so the agent can do nothing until you set them again.'
     default: {
