@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.0] - 2026-12-22
+
+### Features
+
+- **server:** Bring an expired connection back when its key is replaced with a new expiry (087ae0c)
+- **web:** Ask when a new access key expires, and offer one to an expired connection (13459c6)
+
+### Documentation
+
+- Replacing a key to change its expiry or bring an expired connection back (6939b3b)
+
 ## [0.12.0] - 2026-12-22
 
 ### Features
