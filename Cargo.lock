@@ -4053,7 +4053,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -5118,8 +5118,8 @@ dependencies = [
 
 [[package]]
 name = "whatsapp-core"
-version = "0.2.0"
-source = "git+https://github.com/habibium/whatsapp-mcp?tag=v0.2.0#19b13a532d5d20b40d459d1ceb6ed7b69fde4564"
+version = "0.3.0"
+source = "git+https://github.com/habibium/whatsapp-mcp?tag=v0.3.0#b46fef791ea082d5c8b55ff073b74c702955d1f3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5129,6 +5129,7 @@ dependencies = [
  "schemars",
  "serde",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.20",
  "tokio",
  "utoipa",
