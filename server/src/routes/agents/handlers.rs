@@ -18,8 +18,8 @@ use uuid::Uuid;
 use super::dto::{
     ActivityQuery, AgentActivityPage, AgentApproval, AgentApprovalPage, AgentConnection,
     AgentConnectionDetail, AgentKeyIssued, AgentPreset, AgentReading, AgentRevoked, AgentsOverview,
-    AgentsPaused, ApprovalsQuery, ApproveRequest, CreateConnection, RevokeQuery, UNREADABLE,
-    UpdateConnection,
+    AgentsPaused, ApprovalsQuery, ApproveRequest, CreateConnection, KeyExpiry, ReplaceKey,
+    RevokeQuery, UNREADABLE, UpdateConnection,
 };
 use crate::{
     agents::{
@@ -27,10 +27,7 @@ use crate::{
         key::AccessKey,
         ops::review::{self, Requested, ReviewError},
     },
-    auth::{
-        reauth::{self, Reauth},
-        session::Session,
-    },
+    auth::{reauth, session::Session},
     db::{
         agent_activity, agent_approvals,
         agent_connections::{self, Connection, Credential, MAX_PER_USER, NewConnection},
@@ -356,12 +353,15 @@ pub async fn pause_all_agents(
 /// Replace a connection's key
 ///
 /// The old key stops working at once. Answers with the new key, shown this once, and emails the
-/// owner.
-#[utoipa::path(post, path = "/{id}/rotate-key", params(("id" = Uuid, Path)), request_body = Reauth, responses(
+/// owner. An expired connection comes back with the permissions it had, once `expiry` says until
+/// when.
+#[utoipa::path(post, path = "/{id}/rotate-key", params(("id" = Uuid, Path)), request_body = ReplaceKey, responses(
     (status = OK, body = AgentKeyIssued),
-    (status = BAD_REQUEST, description = "The password or passkey is incorrect", body = ErrorBody),
+    (status = BAD_REQUEST, description = "The expiry is out of range, or the password or passkey is incorrect", body = ErrorBody),
     (status = UNAUTHORIZED, body = ErrorBody),
     (status = NOT_FOUND, body = ErrorBody),
+    (status = CONFLICT, description = "The connection signs in, so it has no key", body = ErrorBody),
+    (status = UNPROCESSABLE_ENTITY, description = "The connection has expired and `expiry` was left out, under `details.expiry`", body = ErrorBody),
     (status = TOO_MANY_REQUESTS, body = ErrorBody),
     (status = INTERNAL_SERVER_ERROR, body = ErrorBody),
 ))]
@@ -371,7 +371,7 @@ pub async fn rotate_agent_key(
     jar: CookieJar,
     session: Session,
     Path(id): Path<Uuid>,
-    ValidatedJson(input): ValidatedJson<Reauth>,
+    ValidatedJson(input): ValidatedJson<ReplaceKey>,
 ) -> Result<Json<AgentKeyIssued>, AppError> {
     let user_id = session.user.id;
     let found = agent_connections::find(&state.pool, id, user_id)
@@ -383,13 +383,28 @@ pub async fn rotate_agent_key(
              it.",
         ));
     }
-    let proof = reauth::confirm(&state, &jar, user_id, input).await?;
+    let had_expired = found.expires_at.is_some_and(|at| at <= Utc::now());
+    if had_expired && input.expiry.is_none() {
+        return Err(AppError::Unprocessable {
+            field: "expiry",
+            problems: vec![
+                "This connection has expired. Choose when its new key expires.".to_owned(),
+            ],
+        });
+    }
+    let proof = reauth::confirm(&state, &jar, user_id, input.reauth).await?;
     let key = AccessKey::generate()?;
     let mut transaction = state.pool.begin().await?;
-    let connection =
-        agent_connections::rotate_key(&mut *transaction, id, user_id, &key.hash, &key.hint)
-            .await?
-            .ok_or(AppError::NotFound)?;
+    let connection = agent_connections::rotate_key(
+        &mut *transaction,
+        id,
+        user_id,
+        &key.hash,
+        &key.hint,
+        input.expiry.map_or(found.expires_at, KeyExpiry::ends),
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
     let inbox = crate::inbox_key::InboxKey::generate();
     let wrap = inbox.wrap(connection.id, &key.value)?;
     crate::db::inbox_keys::forget(&mut transaction, connection.id).await?;
@@ -409,6 +424,7 @@ pub async fn rotate_agent_key(
         user_id,
         AgentAlert::KeyReplaced {
             name: &connection.name,
+            had_expired,
         },
     )
     .await;

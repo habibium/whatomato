@@ -196,10 +196,17 @@ async fn a_key_finds_its_connection_and_says_if_it_is_paused_or_expired(pool: Pg
     assert!(!found.paused && found.expired);
 
     let rotated = AccessKey::generate().unwrap();
-    agent_connections::rotate_key(&pool, connection.id, owner, &rotated.hash, &rotated.hint)
-        .await
-        .unwrap()
-        .unwrap();
+    agent_connections::rotate_key(
+        &pool,
+        connection.id,
+        owner,
+        &rotated.hash,
+        &rotated.hint,
+        connection.expires_at,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         agent_connections::find_by_key(&pool, &key.hash)
             .await

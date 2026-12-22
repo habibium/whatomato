@@ -391,25 +391,28 @@ pub async fn pause_all(db: impl PgExecutor<'_>, user_id: Uuid) -> sqlx::Result<u
     Ok(paused.rows_affected())
 }
 
-/// The old key stops working at once. `None` too for a connection made by signing in, which has
-/// no key.
+/// The old key stops working at once, and the connection works until `expires_at`, even one that
+/// had expired. `None` too for a connection made by signing in, which has no key.
 pub async fn rotate_key(
     db: impl PgExecutor<'_>,
     id: Uuid,
     user_id: Uuid,
     key_hash: &[u8],
     key_hint: &str,
+    expires_at: Option<DateTime<Utc>>,
 ) -> sqlx::Result<Option<Connection>> {
     sqlx::query_as!(
         Connection,
-        r#"UPDATE agent_connections SET key_hash = $3, key_hint = $4, updated_at = now()
+        r#"UPDATE agent_connections
+           SET key_hash = $3, key_hint = $4, expires_at = $5, updated_at = now()
            WHERE id = $1 AND user_id = $2 AND key_hash IS NOT NULL
            RETURNING id, user_id, name, key_hint, client_id, client_name, "grant", paused_at,
                expires_at, last_used_at, created_at, updated_at"#,
         id,
         user_id,
         key_hash,
-        key_hint
+        key_hint,
+        expires_at
     )
     .fetch_optional(db)
     .await

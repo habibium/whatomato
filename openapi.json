@@ -1565,7 +1565,7 @@
     "/api/agents/{id}/rotate-key": {
       "post": {
         "summary": "Replace a connection's key",
-        "description": "The old key stops working at once. Answers with the new key, shown this once, and emails the\nowner.",
+        "description": "The old key stops working at once. Answers with the new key, shown this once, and emails the\nowner. An expired connection comes back with the permissions it had, once `expiry` says until\nwhen.",
         "operationId": "rotate_agent_key",
         "parameters": [
           {
@@ -1582,7 +1582,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Reauth"
+                "$ref": "#/components/schemas/ReplaceKey"
               }
             }
           },
@@ -1600,7 +1600,7 @@
             }
           },
           "400": {
-            "description": "The password or passkey is incorrect",
+            "description": "The expiry is out of range, or the password or passkey is incorrect",
             "content": {
               "application/json": {
                 "schema": {
@@ -1621,6 +1621,26 @@
           },
           "404": {
             "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The connection signs in, so it has no key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The connection has expired and `expiry` was left out, under `details.expiry`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6579,6 +6599,33 @@
           }
         }
       },
+      "KeyExpiry": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "Until the connection is revoked",
+            "enum": [
+              "never"
+            ]
+          },
+          {
+            "type": "object",
+            "description": "This many days from now, 1 to 365",
+            "required": [
+              "in_days"
+            ],
+            "properties": {
+              "in_days": {
+                "type": "integer",
+                "format": "int32",
+                "description": "This many days from now, 1 to 365",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "Until when a connection's new key works"
+      },
       "Kind": {
         "type": "string",
         "description": "The kind of a message.",
@@ -7239,6 +7286,29 @@
               }
             ],
             "description": "On the days `days` picks, at a time that moves with the sun"
+          }
+        ]
+      },
+      "ReplaceKey": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Reauth"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "expiry": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/KeyExpiry",
+                    "description": "Left out, the connection keeps the expiry it has. An expired one can't: its new key needs one."
+                  }
+                ]
+              }
+            }
           }
         ]
       },

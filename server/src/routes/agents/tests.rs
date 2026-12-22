@@ -2,7 +2,7 @@
 // through `WhatsApp::pretend`, so nothing reaches it
 
 use axum::http::{Method, StatusCode};
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -519,6 +519,132 @@ async fn rotating_the_key_needs_the_password_and_answers_with_the_new_key(pool: 
     );
     let listed = call(&app, Method::GET, "", None, &session).await;
     assert!(!listed.body.to_string().contains(new));
+}
+
+#[sqlx::test]
+async fn a_new_key_with_a_new_expiry_brings_an_expired_connection_back(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (_, session) = app.signed_in("ada@example.com").await;
+    let created = create(&app, &session, "Claude").await;
+    let old = created.body["key"].as_str().unwrap();
+    let id: Uuid = created.body["connection"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query!(
+        "UPDATE agent_connections SET expires_at = now() - interval '1 minute' WHERE id = $1",
+        id
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let path = format!("/{id}/rotate-key");
+
+    // A new key alone would be as expired as the old one
+    let undecided = call(
+        &app,
+        Method::POST,
+        &path,
+        Some(json!({ "password": PASSWORD })),
+        &session,
+    )
+    .await;
+    assert_eq!(undecided.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = undecided.body["details"]["expiry"][0].as_str().unwrap();
+    assert!(problem.contains("has expired"), "{problem}");
+    assert!(works(&app, old).await.is_some());
+
+    let revived = call(
+        &app,
+        Method::POST,
+        &path,
+        Some(json!({ "password": PASSWORD, "expiry": { "in_days": 30 } })),
+        &session,
+    )
+    .await;
+    assert_eq!(revived.status, StatusCode::OK, "{}", revived.body);
+    let connection = &revived.body["connection"];
+    assert_eq!(connection["status"], "active");
+    assert_eq!(connection["grant"], created.body["connection"]["grant"]);
+    assert_eq!(days_left(connection), Some(30));
+    assert_eq!(works(&app, old).await, None);
+    let new = revived.body["key"].as_str().unwrap();
+    assert_eq!(works(&app, new).await, Some(true));
+
+    let emails = app.emails_to("ada@example.com");
+    let (subject, text) = emails.last().unwrap();
+    assert_eq!(*subject, "An AI agent's key was replaced");
+    assert!(text.contains("had expired"), "{text}");
+}
+
+#[sqlx::test]
+async fn a_new_key_keeps_the_expiry_unless_it_brings_its_own(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let (_, session) = app.signed_in("ada@example.com").await;
+    let created = call(
+        &app,
+        Method::POST,
+        "",
+        Some(json!({
+            "name": "Claude",
+            "grant": preset(Preset::ViewOnly),
+            "expires_in_days": 7,
+            "password": PASSWORD,
+        })),
+        &session,
+    )
+    .await;
+    let had = &created.body["connection"]["expires_at"];
+    let path = format!(
+        "/{}/rotate-key",
+        created.body["connection"]["id"].as_str().unwrap()
+    );
+    let replace = async |expiry: Value| {
+        call(
+            &app,
+            Method::POST,
+            &path,
+            Some(json!({ "password": PASSWORD, "expiry": expiry })),
+            &session,
+        )
+        .await
+    };
+
+    for days in [0, 366] {
+        let refused = replace(json!({ "in_days": days })).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{days}");
+        assert_eq!(
+            refused.body["details"],
+            json!({ "expiry": ["must be between 1 and 365 days"] })
+        );
+    }
+
+    let kept = replace(Value::Null).await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    assert_eq!(&kept.body["connection"]["expires_at"], had);
+
+    let longer = replace(json!({ "in_days": 90 })).await;
+    assert_eq!(days_left(&longer.body["connection"]), Some(90));
+
+    let forever = replace(json!("never")).await;
+    assert_eq!(forever.status, StatusCode::OK, "{}", forever.body);
+    assert_eq!(forever.body["connection"]["expires_at"], Value::Null);
+    assert_eq!(forever.body["connection"]["status"], "active");
+}
+
+/// Whether the connection `key` belongs to may do anything; `None` for a key that is nobody's
+async fn works(app: &TestApp, key: &str) -> Option<bool> {
+    let found = agent_connections::find_by_key(&app.pool, &key::hash(key))
+        .await
+        .unwrap()?;
+    Some(Caller::from_key_match(&app.state.app_url, found).is_ok())
+}
+
+/// Days until a connection expires, to the nearest one
+fn days_left(connection: &Value) -> Option<i64> {
+    let ends: DateTime<Utc> = connection["expires_at"].as_str()?.parse().unwrap();
+    Some((ends - Utc::now() + TimeDelta::hours(12)).num_days())
 }
 
 #[sqlx::test]

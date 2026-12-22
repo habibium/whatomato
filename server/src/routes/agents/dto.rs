@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -46,7 +46,7 @@ pub(super) enum ConnectionStatus {
     Active,
     /// Paused by the owner; resuming it makes it active again
     Paused,
-    /// Past `expires_at`; it can't be used again, only revoked
+    /// Past `expires_at`; replacing its key with a new expiry brings it back
     Expired,
     /// Its stored permissions can't be read, so it can do nothing until they're saved again
     Unusable,
@@ -262,18 +262,55 @@ impl Validate for CreateConnection {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut errors = ValidationErrors::new();
         check_name(&self.name, &mut errors);
-        if self
-            .expires_in_days
-            .is_some_and(|days| !(1..=EXPIRY_DAYS_MAX).contains(&days))
-        {
-            add(
-                &mut errors,
-                "expires_in_days",
-                "must be between 1 and 365 days",
-            );
+        if let Some(days) = self.expires_in_days {
+            check_days(days, "expires_in_days", &mut errors);
         }
         self.reauth.check(&mut errors);
         finish(errors)
+    }
+}
+
+/// Until when a connection's new key works
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum KeyExpiry {
+    /// Until the connection is revoked
+    Never,
+    /// This many days from now, 1 to 365
+    InDays(u32),
+}
+
+impl KeyExpiry {
+    pub fn ends(self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Never => None,
+            Self::InDays(days) => Some(Utc::now() + TimeDelta::days(days.into())),
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub(super) struct ReplaceKey {
+    /// Left out, the connection keeps the expiry it has. An expired one can't: its new key needs one.
+    pub expiry: Option<KeyExpiry>,
+    #[serde(flatten)]
+    pub reauth: Reauth,
+}
+
+impl Validate for ReplaceKey {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        let mut errors = ValidationErrors::new();
+        if let Some(KeyExpiry::InDays(days)) = self.expiry {
+            check_days(days, "expiry", &mut errors);
+        }
+        self.reauth.check(&mut errors);
+        finish(errors)
+    }
+}
+
+fn check_days(days: u32, field: &'static str, errors: &mut ValidationErrors) {
+    if !(1..=EXPIRY_DAYS_MAX).contains(&days) {
+        add(errors, field, "must be between 1 and 365 days");
     }
 }
 

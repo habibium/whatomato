@@ -369,7 +369,8 @@ export interface paths {
         /**
          * Replace a connection's key
          * @description The old key stops working at once. Answers with the new key, shown this once, and emails the
-         *     owner.
+         *     owner. An expired connection comes back with the permissions it had, once `expiry` says until
+         *     when.
          */
         post: operations["rotate_agent_key"];
         delete?: never;
@@ -1820,6 +1821,14 @@ export interface components {
         HistoryRequest: {
             keep: components["schemas"]["History"];
         };
+        /** @description Until when a connection's new key works */
+        KeyExpiry: "never" | {
+            /**
+             * Format: int32
+             * @description This many days from now, 1 to 365
+             */
+            in_days: number;
+        };
         /**
          * @description The kind of a message.
          * @enum {string}
@@ -2058,6 +2067,9 @@ export interface components {
             /** @enum {string} */
             type: "sun";
         });
+        ReplaceKey: components["schemas"]["Reauth"] & {
+            expiry?: null | components["schemas"]["KeyExpiry"];
+        };
         /**
          * @description An approval's request as the owner sees it: who it goes to, the whole text, and for a schedule
          *     when it runs
@@ -3637,7 +3649,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Reauth"];
+                "application/json": components["schemas"]["ReplaceKey"];
             };
         };
         responses: {
@@ -3649,7 +3661,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentKeyIssued"];
                 };
             };
-            /** @description The password or passkey is incorrect */
+            /** @description The expiry is out of range, or the password or passkey is incorrect */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3667,6 +3679,24 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The connection signs in, so it has no key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The connection has expired and `expiry` was left out, under `details.expiry` */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

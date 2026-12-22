@@ -309,9 +309,16 @@ async fn a_paused_expired_or_garbled_connection_can_do_nothing(pool: PgPool) {
         "expired",
     );
     let key = AccessKey::generate().unwrap();
-    agent_connections::rotate_key(&state.pool, id, owner, &key.hash, &key.hint)
-        .await
-        .unwrap();
+    agent_connections::rotate_key(
+        &state.pool,
+        id,
+        owner,
+        &key.hash,
+        &key.hint,
+        reload().await.expires_at,
+    )
+    .await
+    .unwrap();
     let found = agent_connections::find_by_key(&state.pool, &key.hash)
         .await
         .unwrap()

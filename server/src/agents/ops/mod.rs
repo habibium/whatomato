@@ -229,8 +229,7 @@ fn stopped(settings_url: &str, paused: bool, expired: bool) -> Option<OpError> {
     } else if expired {
         (
             "expired",
-            "This connection has expired, so it can't do anything. The owner can create a new \
-             connection.",
+            "This connection has expired, so it can't do anything until the owner replaces its key.",
         )
     } else {
         return None;

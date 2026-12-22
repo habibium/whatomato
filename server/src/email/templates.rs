@@ -270,6 +270,8 @@ pub enum AgentAlert<'a> {
     },
     KeyReplaced {
         name: &'a str,
+        /// The connection had expired, so the new key brought it back
+        had_expired: bool,
     },
     /// `kind` says what waits; the email never holds the message's text
     ApprovalWaiting {
@@ -307,12 +309,18 @@ pub fn agent_alert(alert: &AgentAlert, app_url: &Url) -> anyhow::Result<Email> {
             "/agents".to_owned(),
             NOTHING_ELSE_TO_DO,
         ),
-        AgentAlert::KeyReplaced { name } => (
+        AgentAlert::KeyReplaced { name, had_expired } => (
             "An AI agent's key was replaced",
             "An AI agent's key was replaced.",
-            format!(
-                "The connection \u{201c}{name}\u{201d} in your {PRODUCT_NAME} account got a new key, and its old key stopped working. The agent needs the new key to keep working."
-            ),
+            if *had_expired {
+                format!(
+                    "The connection \u{201c}{name}\u{201d} in your {PRODUCT_NAME} account had expired. It got a new key, so an AI agent with that key can use your WhatsApp again, within the permissions the connection had."
+                )
+            } else {
+                format!(
+                    "The connection \u{201c}{name}\u{201d} in your {PRODUCT_NAME} account got a new key, and its old key stopped working. The agent needs the new key to keep working."
+                )
+            },
             PAUSE_AGENTS,
             "Review your agents",
             "/agents".to_owned(),
@@ -745,7 +753,18 @@ mod tests {
                 "https://example.com/agents",
             ),
             (
-                AgentAlert::KeyReplaced { name },
+                AgentAlert::KeyReplaced {
+                    name,
+                    had_expired: false,
+                },
+                "An AI agent's key was replaced",
+                "https://example.com/agents",
+            ),
+            (
+                AgentAlert::KeyReplaced {
+                    name,
+                    had_expired: true,
+                },
                 "An AI agent's key was replaced",
                 "https://example.com/agents",
             ),
