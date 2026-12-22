@@ -9,11 +9,16 @@ mod output;
 mod session;
 mod skill;
 mod store;
+mod upload;
 
-use std::io::IsTerminal;
+use std::{io::IsTerminal, path::Path};
 
-use commands::{Work, attachment_arguments, work, write_attachment};
+use commands::{
+    Work, attachment_arguments, file_attachment, file_meta, object, send_args, work,
+    write_attachment,
+};
 use failure::Failure;
+use serde_json::{Map, Value, json};
 
 #[must_use]
 pub fn run() -> i32 {
@@ -48,6 +53,44 @@ pub fn run() -> i32 {
     }
 }
 
+/// The attachment that names the file at `path`, once it went to the server
+async fn uploaded(
+    session: &mut session::Session,
+    store: &store::Store,
+    path: &Path,
+    send: &args::SendArgs,
+) -> Result<Map<String, Value>, Failure> {
+    let (size, name) = file_meta(path, send)?;
+    let arguments = json!({ "file_name": name, "size": size, "mime_type": send.mime_type });
+    let started = match session.call(store, "start_upload", &arguments).await {
+        Ok(started) => started,
+        // A server older than uploads takes a small file inside the call
+        Err(Failure::UnknownTool(_)) => return file_attachment(path, send),
+        Err(failure) => return Err(failure),
+    };
+    if started.is_error {
+        return Err(Failure::Message(started.text));
+    }
+    let answer = started.structured.unwrap_or_default();
+    let (Some(link), Some(id)) = (answer["link"].as_str(), answer["upload_id"].as_str()) else {
+        return Err(Failure::Message(
+            "The server didn't say where to send the file.".into(),
+        ));
+    };
+    upload::send(link, path, size).await?;
+    Ok(object([
+        ("upload", Some(json!(id))),
+        (
+            "file_name",
+            send.file_name.as_deref().map(|name| json!(name)),
+        ),
+        (
+            "mime_type",
+            send.mime_type.as_deref().map(|mime| json!(mime)),
+        ),
+    ]))
+}
+
 async fn execute(cli: args::Cli) -> Result<Option<String>, Failure> {
     let store = store::Store::user()?;
     let planned = work(&cli.command)?;
@@ -71,6 +114,19 @@ async fn execute(cli: args::Cli) -> Result<Option<String>, Failure> {
             let mut session =
                 session::Session::resolve(cli.server.as_deref(), cli.token.as_deref(), &store)?;
             let reply = session.call(&store, name, &arguments).await?;
+            present(&reply, cli.json)
+        }
+        Work::Send(send) => {
+            let mut session =
+                session::Session::resolve(cli.server.as_deref(), cli.token.as_deref(), &store)?;
+            let mut arguments = send_args(send)?;
+            if let Some(path) = &send.attachment {
+                let attachment = uploaded(&mut session, &store, path, send).await?;
+                arguments.insert("attachment".into(), Value::Object(attachment));
+            }
+            let reply = session
+                .call(&store, "send_message", &Value::Object(arguments))
+                .await?;
             present(&reply, cli.json)
         }
         Work::Attachment(get) => {
@@ -176,6 +232,82 @@ mod tests {
             .expect("logout");
         assert!(state.lock().expect("flow").revoked);
         assert!(store.load().expect("load").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn send_falls_back_to_base64_when_start_upload_is_unknown() {
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let server = format!("http://{}", listener.local_addr().expect("addr"));
+        let app = Router::new().route(
+            "/mcp",
+            post({
+                let seen = Arc::clone(&seen);
+                move |Json(body): Json<Value>| {
+                    let seen = Arc::clone(&seen);
+                    async move {
+                        let name = body["params"]["name"].as_str().unwrap_or("").to_owned();
+                        seen.lock().expect("seen").push(body.clone());
+                        if name == "start_upload" {
+                            // What rmcp, which every server runs, answers for a tool it lacks
+                            return Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "error": { "code": -32602, "message": "tool not found" }
+                            }));
+                        }
+                        Json(json!({
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "result": {
+                                "isError": false,
+                                "structuredContent": {"outcome": "queued"},
+                                "content": [{"type": "text", "text": "{\"outcome\":\"queued\"}"}]
+                            }
+                        }))
+                    }
+                }
+            }),
+        );
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "whatomato-fallback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("note.txt");
+        std::fs::write(&path, b"hello").unwrap();
+        let cli = crate::args::Cli::parse_from([
+            "whatomato",
+            "--server",
+            &server,
+            "--token",
+            "whatomato_ak_test",
+            "send",
+            "--type",
+            "contact",
+            "--recipient",
+            "+8801711111111",
+            "--body",
+            "Hi",
+            "--attachment",
+            path.to_str().unwrap(),
+        ]);
+        crate::execute(cli.unwrap()).await.expect("send");
+        let calls = seen.lock().unwrap().clone();
+        assert_eq!(calls[0]["params"]["name"], "start_upload");
+        assert_eq!(calls[1]["params"]["name"], "send_message");
+        assert!(calls[1]["params"]["arguments"]["attachment"]["data"].is_string());
         let _ = std::fs::remove_dir_all(dir);
     }
 

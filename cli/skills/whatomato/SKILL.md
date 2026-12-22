@@ -43,6 +43,7 @@ Run `whatomato <command> --help` for a command's flags. The usual ones:
 - `whatomato messages wait --type contact --recipient +8801711111111 --after MESSAGE_ID`
 - `whatomato messages search "invoice" --type contact --recipient +8801711111111`
 - `whatomato send --type contact --recipient +8801711111111 --body "Hello"`
+- `whatomato send --type contact --recipient +8801711111111 --attachment ./March.pdf --body "The invoice"`
 - `whatomato react --type group --recipient GROUP_ID --message-id MESSAGE_ID --emoji "👍"`
 - `whatomato schedule add --type contact --recipient +8801711111111 --body "Hello" --at 2026-12-02T09:00:00+06:00`
 - `whatomato schedule list`, `schedule update ID`, `schedule delete ID`

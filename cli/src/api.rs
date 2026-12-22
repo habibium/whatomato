@@ -242,6 +242,11 @@ pub async fn call_tool(
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or("The server rejected the command.");
+        if message == "tool not found" {
+            return Err(Failure::UnknownTool(format!(
+                "This server has no {name}. Update it to use this."
+            )));
+        }
         return Err(Failure::Message(message.to_owned()));
     }
     let result = rpc.get("result").cloned().unwrap_or(Value::Null);

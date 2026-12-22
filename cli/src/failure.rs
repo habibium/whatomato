@@ -7,6 +7,8 @@ pub enum Failure {
     Usage(String),
     /// There is no usable sign-in. Exit 3.
     SignedOut(String),
+    /// The server has no such tool, as one older than this command has not. Exit 1.
+    UnknownTool(String),
 }
 
 impl Failure {
@@ -16,7 +18,7 @@ impl Failure {
 
     pub const fn code(&self) -> i32 {
         match self {
-            Self::Message(_) => 1,
+            Self::Message(_) | Self::UnknownTool(_) => 1,
             Self::Usage(_) => 2,
             Self::SignedOut(_) => 3,
         }
@@ -24,7 +26,10 @@ impl Failure {
 
     pub fn text(&self) -> &str {
         match self {
-            Self::Message(text) | Self::Usage(text) | Self::SignedOut(text) => text,
+            Self::Message(text)
+            | Self::Usage(text)
+            | Self::SignedOut(text)
+            | Self::UnknownTool(text) => text,
         }
     }
 }

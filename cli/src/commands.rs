@@ -24,6 +24,7 @@ pub enum Work<'a> {
         arguments: Value,
     },
     Attachment(&'a AttachmentGet),
+    Send(&'a crate::args::SendArgs),
 }
 
 pub fn work(command: &Command) -> Result<Work<'_>, Failure> {
@@ -58,7 +59,7 @@ pub fn work(command: &Command) -> Result<Work<'_>, Failure> {
         Command::Messages(crate::args::Messages::Search(search)) => {
             tool("search_messages", search_args(search)?)
         }
-        Command::Send(send) => tool("send_message", send_args(send)?),
+        Command::Send(send) => Work::Send(send),
         Command::React(react) => tool(
             "react_to_message",
             object([
@@ -164,29 +165,12 @@ fn search_args(search: &SearchArgs) -> Result<Map<String, Value>, Failure> {
     ]))
 }
 
-fn send_args(send: &crate::args::SendArgs) -> Result<Map<String, Value>, Failure> {
+pub fn send_args(send: &crate::args::SendArgs) -> Result<Map<String, Value>, Failure> {
     if send.attachment.is_some() && send.attachment_url.is_some() {
         return Err(Failure::Usage(
             "Pass --attachment or --attachment-url, not both.".into(),
         ));
     }
-    let attachment = if let Some(path) = &send.attachment {
-        Some(file_attachment(path, send)?)
-    } else {
-        send.attachment_url.as_ref().map(|url| {
-            object([
-                ("url", Some(json!(url))),
-                (
-                    "file_name",
-                    send.file_name.as_deref().map(|text| json!(text)),
-                ),
-                (
-                    "mime_type",
-                    send.mime_type.as_deref().map(|text| json!(text)),
-                ),
-            ])
-        })
-    };
     let mut arguments = object([
         ("recipient_type", Some(json!(send.kind.as_str()))),
         ("recipient", Some(json!(send.recipient))),
@@ -197,13 +181,26 @@ fn send_args(send: &crate::args::SendArgs) -> Result<Map<String, Value>, Failure
     if !send.mentions.is_empty() {
         arguments.insert("mentions".into(), json!(send.mentions));
     }
-    if let Some(attachment) = attachment {
-        arguments.insert("attachment".into(), Value::Object(attachment));
+    if let Some(url) = &send.attachment_url {
+        arguments.insert(
+            "attachment".into(),
+            Value::Object(object([
+                ("url", Some(json!(url))),
+                (
+                    "file_name",
+                    send.file_name.as_deref().map(|text| json!(text)),
+                ),
+                (
+                    "mime_type",
+                    send.mime_type.as_deref().map(|text| json!(text)),
+                ),
+            ])),
+        );
     }
     Ok(arguments)
 }
 
-fn file_attachment(
+pub fn file_attachment(
     path: &Path,
     send: &crate::args::SendArgs,
 ) -> Result<Map<String, Value>, Failure> {
@@ -231,6 +228,26 @@ fn file_attachment(
             send.mime_type.as_deref().map(|text| json!(text)),
         ),
     ]))
+}
+
+/// A file's length and the name it goes under
+pub fn file_meta(path: &Path, send: &crate::args::SendArgs) -> Result<(u64, String), Failure> {
+    let file = fs::metadata(path)
+        .map_err(|error| Failure::Message(format!("Couldn't open {}: {error}.", path.display())))?;
+    if !file.is_file() {
+        return Err(Failure::Usage(format!("{} isn't a file.", path.display())));
+    }
+    let length = file.len();
+    if length == 0 {
+        return Err(Failure::Usage("The attachment is empty.".into()));
+    }
+    let name = send.file_name.clone().unwrap_or_else(|| {
+        path.file_name().map_or_else(
+            || "file".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    });
+    Ok((length, name))
 }
 
 fn schedule_add(add: &ScheduleAdd) -> Result<Map<String, Value>, Failure> {
@@ -379,7 +396,7 @@ fn sun_recurrence(
     }))
 }
 
-fn object<const N: usize>(pairs: [(&str, Option<Value>); N]) -> Map<String, Value> {
+pub fn object<const N: usize>(pairs: [(&str, Option<Value>); N]) -> Map<String, Value> {
     pairs
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))

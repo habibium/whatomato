@@ -181,7 +181,7 @@ pub struct SendArgs {
     /// A phone number to tag in a group. Repeat for each person.
     #[arg(long = "mention")]
     pub mentions: Vec<String>,
-    /// A picture or file to send, up to 16 MB.
+    /// A picture or file to send.
     #[arg(long)]
     pub attachment: Option<PathBuf>,
     /// An https address to send as the file, instead of `--attachment`.
