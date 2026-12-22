@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.12.0] - 2026-12-22
+
+### Features
+
+- **server:** Let agents send files of up to 100 MB through an upload link (7f6671e)
+- **cli:** Send an attachment in pieces of 8 MB and go on after a cut (7b63a24)
+
+### Documentation
+
+- Sending large files (7263d80)
+
+### Maintenance
+
+- Load a release's files into Cloudflare's cache once the new version answers (e9794ba)
+- **server:** Take whatsapp-core v0.3.0 (82fdbe7)
+
 ## [0.11.2] - 2026-12-20
 
 ### Features
