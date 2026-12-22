@@ -44,7 +44,7 @@ Whatomato doesn't download your chat history, and it stores no message you recei
 - A request waiting for approval: its recipient in the clear and its text encrypted.
 - The activity log: every call, with the chat it named and the outcome, never the message text. Deleted after 90 days.
 - Messages an agent sends or schedules, kept like any other, with the connection that made them.
-- A picture or file an agent sends: what it is and its name in the clear, the file itself encrypted, and only until the message goes out, fails, or its request is answered or expires. Then the file is deleted and only its name stays in the history.
+- A picture or file an agent sends: what it is and its name in the clear, the file itself encrypted, and only until the message goes out, fails, or its request is answered or expires. Then the file is deleted and only its name stays in the history. A file uploaded for a message that's never sent is deleted after a day, and only a hash of its upload link is kept.
 - Pictures and files that arrive aren't stored. A kept message holds, encrypted, only what WhatsApp needs to hand its file over again.
 
 ### With reading on

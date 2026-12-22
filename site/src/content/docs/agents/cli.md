@@ -85,7 +85,7 @@ Each command calls one tool. [The tool reference](/reference/mcp-tools/) describ
 | `messages read --type TYPE --recipient RECIPIENT` | Messages in one chat |
 | `messages wait --type TYPE --recipient RECIPIENT` | Wait for the next message in one chat. `--after` is a message id, `--timeout` is seconds (25 when left out, at most 50), and `--include-own` also returns your own messages |
 | `messages search QUERY` | Messages it may read. Add `--type` and `--recipient` together to stay in one chat |
-| `send --type TYPE --recipient RECIPIENT --body TEXT` | Send a message |
+| `send --type TYPE --recipient RECIPIENT --body TEXT` | Send a message. `--attachment FILE` sends a picture or file, and `--attachment-url URL` one from an https address, up to 100 MB |
 | `react --type TYPE --recipient RECIPIENT --message-id ID --emoji EMOJI` | React. An empty emoji takes it back |
 | `schedule add` | Schedule a message. Pass one of `--at`, `--cron`, `--sunrise` or `--sunset` |
 | `schedule list` | Scheduled messages |

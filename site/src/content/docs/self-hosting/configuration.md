@@ -17,6 +17,7 @@ The server is configured through environment variables. In development it also r
 | `PORT` | `8000` | Port the server listens on. |
 | `CLIENT_IP_HEADER` | unset | Header a trusted proxy sets to the client's address, such as `CF-Connecting-IP`. |
 | `MAX_LINKED_ACCOUNTS` | unset | How many WhatsApp accounts may be linked at once. |
+| `MAX_FILE_MB` | `100` | The largest file an agent may send, in MB, from 16 to 2000. |
 | `AGENT_ACCESS` | `on` | `off` turns [agent access](/agents/overview/) off for the instance. |
 | `AGENT_READING` | `off` | `on` lets users allow a connection to [read chats](/agents/reading-chats/). |
 | `RUST_LOG` | `warn,server=info` in the image | Log filter. |
@@ -60,9 +61,13 @@ Name a header your proxy **overwrites** with the client's address. Without it ev
 
 Each linked WhatsApp account holds a connection open around the clock. At the limit, users without a linked account can't start linking and are told there's no room; those already linked are unaffected. Unset means no limit.
 
+## Files: `MAX_FILE_MB`
+
+A file an agent sends waits in the database, encrypted, until its message goes out. Raising this above 100 lets agents send larger ones, up to WhatsApp's own limit of 2 GB, but needs room in the database for them, and a proxy that lets [large uploads](/self-hosting/https/#large-uploads) through.
+
 ## Agents: `AGENT_ACCESS` and `AGENT_READING`
 
-With `AGENT_ACCESS=off`, `/mcp` and signing in answer 404, the Agents page says agent access is off, and no agent's scheduled message runs.
+With `AGENT_ACCESS=off`, `/mcp`, `/uploads` and signing in answer 404, the Agents page says agent access is off, and no agent's scheduled message runs.
 
 With `AGENT_READING=on`, users can allow a connection to read chats, which keeps the last 7 days of those chats' messages, and can choose to keep every chat's history for longer, the history their phone sends when it links included. While it is `off`, no received message is stored and the reading tools are hidden. Reading needs agent access to be on as well.
 

@@ -36,10 +36,21 @@ Everything goes to the one server. A proxy that routes by path has to send these
 | --- | --- |
 | `/api` | The web app's API. |
 | `/mcp` | Where agents connect. The `Authorization` header has to arrive intact. |
+| `/uploads` | Where agents send files. See [large uploads](#large-uploads). |
 | `/oauth` | Sign-in for apps that connect without a key. |
 | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` | The discovery documents those apps read first. |
 
 Every other path is the web app.
+
+## Large uploads
+
+An agent sends a file of up to 100 MB to `/uploads` in one request, unless you change [`MAX_FILE_MB`](/self-hosting/configuration/#files-max_file_mb). Some proxies stop that:
+
+- **nginx** refuses a request over 1 MB unless `client_max_body_size` allows more.
+- **Traefik 3** stops reading a request after 60 seconds unless `readTimeout` allows more, which a slow connection can take.
+- **Cloudflare** takes up to 100 MB in a request on its Free and Pro plans.
+
+An upload that's cut off can go on from where it stopped. The [CLI](/agents/cli/) does that by itself and sends 8 MB at a time, so of these only nginx's limit affects it.
 
 ## The event stream
 
