@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(sum(GREATEST(size, received)), 0)::bigint AS \"bytes!\"\n           FROM outgoing_files f\n           WHERE user_id = $1 AND (\n               data IS NOT NULL\n               OR (attached_at IS NULL AND expires_at > now())\n               OR EXISTS (SELECT 1 FROM outgoing_file_parts p WHERE p.file_id = f.id)\n           )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "681a472753a8fe5f1e6016c15c87a33f01f29c447f8104ad4730954b3fc84757"
+}

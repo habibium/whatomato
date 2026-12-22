@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM outgoing_files f\n         WHERE attached_at < now() - interval '25 hours'\n           AND (data IS NOT NULL\n                OR EXISTS (SELECT 1 FROM outgoing_file_parts p WHERE p.file_id = f.id))\n           AND NOT EXISTS (\n               SELECT 1 FROM deliveries d\n               WHERE d.file_id = f.id AND d.status IN ('pending', 'sending')\n           )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outgoing_files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d20834eaeb9f02e2026ad5277620c3e9beaf0f06bb7391a6d734752fd853547b"
+}

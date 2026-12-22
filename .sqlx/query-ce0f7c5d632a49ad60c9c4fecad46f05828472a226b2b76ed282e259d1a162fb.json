@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (data IS NOT NULL OR EXISTS (\n                   SELECT 1 FROM outgoing_file_parts p WHERE p.file_id = outgoing_files.id\n               )) AS \"held!\"\n               FROM outgoing_files WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ce0f7c5d632a49ad60c9c4fecad46f05828472a226b2b76ed282e259d1a162fb"
+}

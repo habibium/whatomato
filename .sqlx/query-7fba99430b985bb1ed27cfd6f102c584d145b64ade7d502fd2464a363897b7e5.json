@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH moved AS (\n             UPDATE outgoing_files SET received = received + $4\n             WHERE id = $1 AND round = $2 AND received = $3\n               AND (expires_at IS NULL OR expires_at > now())\n             RETURNING id\n         )\n         INSERT INTO outgoing_file_parts (file_id, part, data) SELECT id, $5, $6 FROM moved",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fba99430b985bb1ed27cfd6f102c584d145b64ade7d502fd2464a363897b7e5"
+}

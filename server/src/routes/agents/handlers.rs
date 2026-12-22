@@ -2,6 +2,7 @@ use std::{convert::Infallible, time::Duration};
 
 use axum::{
     Json,
+    body::Body,
     extract::{FromRequestParts, Path, State},
     http::{StatusCode, header, request::Parts},
     response::{
@@ -39,7 +40,7 @@ use crate::{
     error::{AppError, ErrorBody},
     extract::{ValidatedJson, ValidatedQuery},
     state::AppState,
-    whatsapp::{inbox::History, media::open_file},
+    whatsapp::{inbox::History, media::FileData},
 };
 
 /// Answers 404 when the instance has agent access off, as if the route didn't exist
@@ -511,27 +512,30 @@ pub async fn get_agent_file(
 ) -> Result<Response, AppError> {
     let stored = outgoing_files::find(&state.pool, id, session.user.id)
         .await?
+        .filter(|stored| stored.attached)
         .ok_or(AppError::NotFound)?;
-    let sealed = stored.data.ok_or(AppError::NotFound)?;
-    let data = open_file(&state.cipher, id, &sealed)?;
     let inline = matches!(
         stored.mime_type.as_str(),
         "image/jpeg" | "image/png" | "image/gif" | "image/webp"
     );
     let (content_type, disposition) = if inline {
-        (stored.mime_type, "inline".to_owned())
+        (stored.mime_type.clone(), "inline".to_owned())
     } else {
-        let name = stored
-            .file_name
-            .unwrap_or_else(|| "file".to_owned())
-            .replace(
-                |c: char| !c.is_ascii_alphanumeric() && !".-_ ".contains(c),
-                "_",
-            );
+        let name = stored.file_name.as_deref().unwrap_or("file").replace(
+            |c: char| !c.is_ascii_alphanumeric() && !".-_ ".contains(c),
+            "_",
+        );
         (
             "application/octet-stream".to_owned(),
             format!("attachment; filename=\"{name}\""),
         )
+    };
+    let data =
+        outgoing_files::bytes(&state.pool, &state.cipher, id, stored)?.ok_or(AppError::NotFound)?;
+    let size = data.size();
+    let body = match data {
+        FileData::Whole(data) => Body::from(data),
+        FileData::Parts { parts, .. } => Body::from_stream(parts),
     };
     Ok((
         [
@@ -543,8 +547,9 @@ pub async fn get_agent_file(
                 header::CONTENT_SECURITY_POLICY,
                 "default-src 'none'; sandbox".to_owned(),
             ),
+            (header::CONTENT_LENGTH, size.to_string()),
         ],
-        data,
+        body,
     )
         .into_response())
 }
@@ -605,9 +610,15 @@ pub async fn reject_agent_request(
     Path(id): Path<Uuid>,
 ) -> Result<Json<AgentApproval>, AppError> {
     let user_id = session.user.id;
-    review::reject(&state.pool, id, user_id)
+    let rejected = review::reject(&state.pool, id, user_id)
         .await
         .map_err(refused)?;
+    // The hourly sweep would leave it a day more, and it can be large
+    if let Some(file) = opened(&state, &rejected).and_then(|request| request.attachment)
+        && let Err(error) = outgoing_files::release(&state.pool, file.id).await
+    {
+        tracing::warn!(approval_id = %id, ?error, "couldn't release a rejected file");
+    }
     state.events.approvals_changed(user_id);
     answered(&state, id, user_id).await
 }

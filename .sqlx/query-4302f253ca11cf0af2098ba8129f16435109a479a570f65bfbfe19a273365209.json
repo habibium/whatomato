@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET attached_at = now() - interval '26 hours'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "4302f253ca11cf0af2098ba8129f16435109a479a570f65bfbfe19a273365209"
+}

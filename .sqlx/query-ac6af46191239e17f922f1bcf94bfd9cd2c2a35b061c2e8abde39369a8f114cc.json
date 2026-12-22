@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET attached_at = now(), kind = $3, mime_type = $4, file_name = $5\n         WHERE id = $1 AND connection_id = $2 AND attached_at IS NULL\n           AND size > 0 AND received = size",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac6af46191239e17f922f1bcf94bfd9cd2c2a35b061c2e8abde39369a8f114cc"
+}

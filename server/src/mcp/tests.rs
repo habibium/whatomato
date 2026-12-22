@@ -1151,3 +1151,26 @@ async fn wait_for_message_is_listed_for_a_reader_and_answers(pool: PgPool) {
     .await;
     assert!(refused.contains("isn't allowed to read"), "{refused}");
 }
+
+#[sqlx::test]
+async fn start_upload_is_listed_when_files_may_be_sent(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let owner = user(&app).await;
+    let (plain, _) = connection(&app, owner, &Preset::FullAccess.grant()).await;
+    assert!(
+        !listed(&app, &plain)
+            .await
+            .iter()
+            .any(|name| name == "start_upload")
+    );
+
+    let mut files = Preset::FullAccess.grant();
+    files.attachments.send = true;
+    let (key, _) = connection(&app, owner, &files).await;
+    assert!(
+        listed(&app, &key)
+            .await
+            .iter()
+            .any(|name| name == "start_upload")
+    );
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH restarted AS (\n               UPDATE outgoing_files SET received = 0, round = round + 1\n               WHERE id = $1 AND attached_at IS NULL AND received < size AND expires_at > now()\n               RETURNING id, round\n           ), dropped AS (\n               DELETE FROM outgoing_file_parts p USING restarted WHERE p.file_id = restarted.id\n           )\n           SELECT round AS \"round!\" FROM restarted",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "round!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "outgoing_files",
+            "name": "round"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e19a02c35a8062171c0eaefbfcf7358eb2dfa80cb2ad68c7d80a628a022b1c19"
+}

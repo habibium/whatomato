@@ -9,7 +9,7 @@ use std::{
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 pub use media::Download;
-pub use send::{Extras, Quote, ReactTarget, Recipient, SendFailure};
+pub use send::{Attached, Extras, Quote, ReactTarget, Recipient, SendFailure};
 use sqlx::PgPool;
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -18,10 +18,11 @@ use tokio::{
 };
 use url::Url;
 use uuid::Uuid;
+pub use whatsapp_core::media::UploadedFile;
 use whatsapp_core::{
     device::{self, HistoryRequest},
     media::{self, fetch_media},
-    send::{self, Acks, react_and_confirm, send_and_confirm},
+    send::{self, Acks, react_and_confirm, send_and_confirm, upload_file},
 };
 use whatsapp_rust::{
     CacheConfig, DeregistrationSkipReason, MsgSecretPolicy, PresencePolicy,
@@ -37,6 +38,7 @@ use super::{
     alerts,
     contacts::{self, Changes, Feed},
     inbox::{Body, History, Inbox},
+    media::OutgoingFile,
     pictures::{Image, Pictures},
     status::{self, Alert, Code, Effect, Event, Method, Refused, Status, StopReason},
     store::PgStore,
@@ -191,6 +193,10 @@ enum Command {
         Extras,
         oneshot::Sender<Result<(), SendFailure>>,
     ),
+    Upload(
+        OutgoingFile,
+        oneshot::Sender<Result<UploadedFile, SendFailure>>,
+    ),
     React(
         Recipient,
         ReactTarget,
@@ -283,6 +289,16 @@ impl Handle {
         extras: Extras,
     ) -> Result<(), SendFailure> {
         self.ask(|reply| Command::Send(to, body, extras, reply))
+            .await
+            .map_err(|_| SendFailure::Offline)?
+    }
+
+    /// Takes `file` to WhatsApp's servers, ready for a message to carry
+    ///
+    /// # Errors
+    /// Why it didn't go up.
+    pub async fn upload(&self, file: OutgoingFile) -> Result<UploadedFile, SendFailure> {
+        self.ask(|reply| Command::Upload(file, reply))
             .await
             .map_err(|_| SendFailure::Offline)?
     }
@@ -476,6 +492,9 @@ impl Supervisor {
                 }
                 Wake::Command(Command::Send(to, body, extras, reply)) => {
                     self.send(to, body, extras, reply);
+                }
+                Wake::Command(Command::Upload(file, reply)) => {
+                    self.upload(file, reply);
                 }
                 Wake::Command(Command::React(to, target, emoji, reply)) => {
                     self.react(to, target, emoji, reply);
@@ -1063,6 +1082,21 @@ impl Supervisor {
                 None => Err(CommandError::NotConnected),
             };
             let _ = reply.send(sent);
+        });
+    }
+
+    fn upload(
+        &self,
+        file: OutgoingFile,
+        reply: oneshot::Sender<Result<UploadedFile, SendFailure>>,
+    ) {
+        let Ok(client) = self.connected_client() else {
+            let failure = failure_for_status(&self.status.borrow()).unwrap_or(SendFailure::Offline);
+            let _ = reply.send(Err(failure));
+            return;
+        };
+        tokio::spawn(async move {
+            let _ = reply.send(upload_file(&client, file).await);
         });
     }
 

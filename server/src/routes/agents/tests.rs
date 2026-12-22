@@ -9,10 +9,11 @@ use uuid::Uuid;
 
 use crate::{
     agents::{
-        Preset,
+        Grant, Preset,
         key::{self, AccessKey, PREFIX},
         ops::{
             Caller,
+            attachments::AttachmentInput,
             sends::{SendInput, send_message},
         },
     },
@@ -59,6 +60,10 @@ async fn create(app: &TestApp, session: &str, name: &str) -> TestResponse {
 
 /// A connection made straight in the database, sparing the password's rate limit
 async fn connection(app: &TestApp, owner: Uuid, name: &str) -> Uuid {
+    connection_with(app, owner, name, &Preset::AskBeforeSending.grant()).await
+}
+
+async fn connection_with(app: &TestApp, owner: Uuid, name: &str, grant: &Grant) -> Uuid {
     let key = AccessKey::generate().unwrap();
     agent_connections::create(
         &app.pool,
@@ -70,7 +75,7 @@ async fn connection(app: &TestApp, owner: Uuid, name: &str) -> Uuid {
                 hash: &key.hash,
                 hint: &key.hint,
             },
-            grant: &Preset::AskBeforeSending.grant(),
+            grant,
             expires_at: None,
         },
     )
@@ -779,6 +784,57 @@ async fn rejecting_and_expiry_end_an_approval(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn rejecting_a_request_lets_go_of_its_file(pool: PgPool) {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+
+    let app = TestApp::new(pool);
+    let (owner, session) = app.signed_in("ada@example.com").await;
+    let mut files = Preset::AskBeforeSending.grant();
+    files.attachments.send = true;
+    let claude = connection_with(&app, owner, "Claude", &files).await;
+    let found = agent_connections::find(&app.pool, claude, owner)
+        .await
+        .unwrap()
+        .unwrap();
+    let caller = Caller::from_connection(&app.state.app_url, found).unwrap();
+    let input = SendInput {
+        recipient_type: RecipientType::Contact,
+        recipient: ADA.to_owned(),
+        body: "The report".to_owned(),
+        timezone: None,
+        reply_to: None,
+        mentions: Vec::new(),
+        attachment: Some(AttachmentInput {
+            data: Some(BASE64_STANDARD.encode(b"%PDF-1.7")),
+            url: None,
+            upload: None,
+            file_name: Some("report.pdf".to_owned()),
+            mime_type: None,
+        }),
+    };
+    let sent = send_message(&app.state, &caller, input).await.unwrap();
+    let approval = sent.approval_id.unwrap();
+    let held = async || {
+        sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM outgoing_file_parts"#)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(held().await, 1);
+
+    let answer = call(
+        &app,
+        Method::POST,
+        &format!("/approvals/{approval}/reject"),
+        None,
+        &session,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(held().await, 0);
+}
+
+#[sqlx::test]
 async fn an_approval_that_cannot_be_read_can_only_be_rejected(pool: PgPool) {
     let app = TestApp::new(pool);
     let (owner, session) = app.signed_in("ada@example.com").await;
@@ -1222,25 +1278,30 @@ async fn a_waiting_request_reaches_the_owners_pages_and_browsers_without_its_tex
 async fn hold_file(app: &TestApp, owner: Uuid, mime_type: &str, name: &str) -> Uuid {
     use crate::{
         db::outgoing_files::{self, NewFile},
-        whatsapp::media::{FileKind, seal_file},
+        whatsapp::media::FileKind,
     };
 
     let id = Uuid::new_v4();
-    let sealed = seal_file(&app.state.cipher, id, b"file bytes").unwrap();
     outgoing_files::save(
         &app.pool,
         NewFile {
             id,
             user_id: owner,
+            connection_id: None,
             kind: FileKind::of(mime_type),
             mime_type,
             file_name: Some(name),
             size: 10,
-            sealed: &sealed,
+            link: None,
+            attached: true,
         },
     )
     .await
     .unwrap();
+    let mut connection = app.pool.acquire().await.unwrap();
+    outgoing_files::save_whole(&mut connection, &app.state.cipher, id, b"file bytes")
+        .await
+        .unwrap();
     id
 }
 
@@ -1265,6 +1326,16 @@ async fn a_file_waiting_to_go_out_shows_only_to_its_owner_and_never_as_a_page(po
     assert_eq!(shown.headers[header::CONTENT_TYPE], "image/png");
     assert_eq!(shown.headers[header::CONTENT_DISPOSITION], "inline");
     assert_eq!(shown.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(shown.headers[header::CONTENT_LENGTH], "10");
+    let (_, _, bytes) = app
+        .send_raw(
+            axum::http::Request::get(format!("/api/agents/files/{picture}"))
+                .header(axum::http::header::COOKIE, &session)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bytes, b"file bytes");
 
     let downloaded = call(&app, Method::GET, &format!("/files/{page}"), None, &session).await;
     assert_eq!(

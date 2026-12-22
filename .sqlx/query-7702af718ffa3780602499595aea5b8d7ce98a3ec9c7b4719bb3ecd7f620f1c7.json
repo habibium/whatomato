@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET round = round + 1\n         WHERE id = $1 AND round = $2 AND received = $3\n           AND attached_at IS NULL AND expires_at > now()\n         RETURNING round",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "round",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "outgoing_files",
+            "name": "round"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7702af718ffa3780602499595aea5b8d7ce98a3ec9c7b4719bb3ecd7f620f1c7"
+}

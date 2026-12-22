@@ -131,14 +131,16 @@ impl TestApp {
             agent_access,
             agent_reading: agent_access,
             max_linked_accounts,
+            max_file_mb: 100,
             arrivals: crate::whatsapp::arrivals::Arrivals::default(),
             waits: crate::whatsapp::arrivals::WaitSlots::default(),
         };
         let (router, _) = crate::router();
         let (mcp, _) = crate::mcp::router(state.clone(), 8000);
+        let uploads = crate::uploads::router(state.clone());
 
         Self {
-            router: router.with_state(state.clone()).merge(mcp),
+            router: router.with_state(state.clone()).merge(mcp).merge(uploads),
             pool,
             state,
             outbox,
@@ -194,10 +196,7 @@ impl TestApp {
     }
 
     pub async fn send(&self, request: Request<Body>) -> TestResponse {
-        let response = self.router.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let headers = response.headers().clone();
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let (status, headers, bytes) = self.send_raw(request).await;
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
 
         TestResponse {
@@ -205,6 +204,14 @@ impl TestApp {
             headers,
             body,
         }
+    }
+
+    pub async fn send_raw(&self, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, headers, bytes.to_vec())
     }
 
     async fn signup(&self, email: &str) -> TestResponse {

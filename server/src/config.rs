@@ -26,6 +26,8 @@ pub struct Config {
     pub agent_reading: bool,
     /// How many WhatsApp accounts may be linked at once; `None` for no limit
     pub max_linked_accounts: Option<NonZeroU32>,
+    /// The largest file an agent may send, in decimal megabytes
+    pub max_file_mb: u32,
 }
 
 /// Anyone can read this key, so whatever a debug build encrypts with it is as good as plaintext
@@ -37,7 +39,7 @@ impl Config {
     /// `APP_URL` or `ENCRYPTION_KEY` malformed, an https `APP_URL` without `SMTP_URL`, `SMTP_URL`
     /// without a valid `EMAIL_FROM`, a `CLIENT_IP_HEADER` that is malformed or one proxies
     /// append to, an `AGENT_ACCESS` or `AGENT_READING` other than `on` or `off`, or a `MAX_LINKED_ACCOUNTS` that isn't a
-    /// positive whole number.
+    /// positive whole number, or a `MAX_FILE_MB` outside 16 to 2000.
     pub fn from_env() -> anyhow::Result<Self> {
         let port = match env::var("PORT") {
             Ok(value) => value.parse().context("PORT must be a valid port number")?,
@@ -119,6 +121,7 @@ impl Config {
 
         let max_linked_accounts =
             parse_max_linked_accounts(env::var("MAX_LINKED_ACCOUNTS").ok().as_deref())?;
+        let max_file_mb = parse_max_file_mb(env::var("MAX_FILE_MB").ok().as_deref())?;
 
         Ok(Self {
             database_url: env::var("DATABASE_URL").context("DATABASE_URL is required")?,
@@ -133,8 +136,15 @@ impl Config {
             agent_access,
             agent_reading,
             max_linked_accounts,
+            max_file_mb,
         })
     }
+}
+
+/// Bytes an agent may send in one file
+#[must_use]
+pub const fn max_file_bytes(max_file_mb: u32) -> u64 {
+    max_file_mb as u64 * 1_000_000
 }
 
 fn parse_max_linked_accounts(value: Option<&str>) -> anyhow::Result<Option<NonZeroU32>> {
@@ -148,9 +158,26 @@ fn parse_max_linked_accounts(value: Option<&str>) -> anyhow::Result<Option<NonZe
     }
 }
 
+fn parse_max_file_mb(value: Option<&str>) -> anyhow::Result<u32> {
+    match value {
+        None | Some("") => Ok(100),
+        Some(value) => {
+            let parsed: u32 = value
+                .trim()
+                .parse()
+                .context("MAX_FILE_MB must be a whole number from 16 to 2000")?;
+            anyhow::ensure!(
+                (16..=2000).contains(&parsed),
+                "MAX_FILE_MB must be a whole number from 16 to 2000"
+            );
+            Ok(parsed)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_max_linked_accounts;
+    use super::{parse_max_file_mb, parse_max_linked_accounts};
 
     #[test]
     fn max_linked_accounts_is_unset_or_a_positive_whole_number() {
@@ -164,6 +191,18 @@ mod tests {
         );
         for bad in ["0", "-1", "1.5", "ten", "99999999999"] {
             assert!(parse_max_linked_accounts(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn max_file_mb_defaults_to_100_and_stays_between_16_and_2000() {
+        assert_eq!(parse_max_file_mb(None).unwrap(), 100);
+        assert_eq!(parse_max_file_mb(Some("")).unwrap(), 100);
+        assert_eq!(parse_max_file_mb(Some("16")).unwrap(), 16);
+        assert_eq!(parse_max_file_mb(Some("2000")).unwrap(), 2000);
+        assert_eq!(parse_max_file_mb(Some(" 100 ")).unwrap(), 100);
+        for bad in ["0", "15", "2001", "-1", "1.5", "ten"] {
+            assert!(parse_max_file_mb(Some(bad)).is_err(), "{bad}");
         }
     }
 }

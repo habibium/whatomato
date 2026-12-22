@@ -187,7 +187,7 @@ async fn declared_length(request: Request, next: Next) -> Response {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(json!({
-                "error": "This request is too large. A file an agent sends can be at most 16 MB."
+                "error": "This request is too large. A file given as base64 can be at most 16 MB; a larger one goes through start_upload."
             })),
         )
             .into_response();

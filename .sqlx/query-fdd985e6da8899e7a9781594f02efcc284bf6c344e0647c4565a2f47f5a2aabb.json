@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT kind AS \"kind: FileKind\", mime_type, file_name, data\n           FROM outgoing_files WHERE id = $1 AND user_id = $2",
+  "query": "SELECT kind AS \"kind: FileKind\", mime_type, file_name, size, data,\n               attached_at IS NOT NULL AS \"attached!\",\n               (SELECT count(*) FROM outgoing_file_parts p WHERE p.file_id = f.id) AS \"parts!\"\n           FROM outgoing_files f WHERE id = $1 AND user_id = $2",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "outgoing_files",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "data",
         "type_info": "Bytea",
         "origin": {
@@ -46,6 +57,18 @@
             "name": "data"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "attached!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "parts!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -58,8 +81,11 @@
       false,
       false,
       true,
-      true
+      false,
+      true,
+      null,
+      null
     ]
   },
-  "hash": "1d8fb1b15dbe1c242f2beb2a061539c5d3140332cb1388e73503f275c5b30baf"
+  "hash": "fdd985e6da8899e7a9781594f02efcc284bf6c344e0647c4565a2f47f5a2aabb"
 }

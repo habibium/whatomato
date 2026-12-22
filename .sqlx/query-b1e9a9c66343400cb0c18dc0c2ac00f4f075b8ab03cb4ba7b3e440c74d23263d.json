@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET received = size WHERE id =\n                 (SELECT id FROM outgoing_files LIMIT 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b1e9a9c66343400cb0c18dc0c2ac00f4f075b8ab03cb4ba7b3e440c74d23263d"
+}

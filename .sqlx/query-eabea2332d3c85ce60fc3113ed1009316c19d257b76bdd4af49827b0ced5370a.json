@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET data = $2, received = 8 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eabea2332d3c85ce60fc3113ed1009316c19d257b76bdd4af49827b0ced5370a"
+}

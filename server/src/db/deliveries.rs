@@ -220,21 +220,100 @@ pub async fn states(
         .collect())
 }
 
-/// Takes the oldest waiting delivery of every account outside `busy`. Only the holder of the
-/// WhatsApp lock claims, so nothing else races for these rows.
-pub async fn claim(db: impl PgExecutor<'_>, busy: &[Uuid]) -> sqlx::Result<Vec<Claimed>> {
+/// A due delivery whose file still has to go to WhatsApp's servers
+pub struct WaitingFile {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub file_id: Uuid,
+}
+
+/// The oldest `per_account` of each account's deliveries that wait for their file to go up, oldest
+/// first, outside `known`
+pub async fn waiting_files(
+    db: impl PgExecutor<'_>,
+    known: &[Uuid],
+    per_account: i64,
+) -> sqlx::Result<Vec<WaitingFile>> {
+    sqlx::query_as!(
+        WaitingFile,
+        r#"SELECT id AS "id!", user_id AS "user_id!", file_id AS "file_id!"
+           FROM (
+               SELECT id, user_id, file_id, next_attempt_at, created_at,
+                   row_number() OVER (
+                       PARTITION BY user_id ORDER BY next_attempt_at, created_at
+                   ) AS place
+               FROM deliveries
+               WHERE status = 'pending' AND next_attempt_at <= now()
+                 AND file_id IS NOT NULL AND id <> ALL($1)
+           ) waiting
+           WHERE place <= $2
+           ORDER BY next_attempt_at, created_at"#,
+        known,
+        per_account,
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Which of `ids` still wait to go out
+pub async fn still_pending(db: impl PgExecutor<'_>, ids: &[Uuid]) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar!(
+        "SELECT id FROM deliveries WHERE id = ANY($1) AND status = 'pending'",
+        ids,
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Counts a try that ended before the message was claimed, giving how many that makes and the
+/// message's file. `None` when it no longer waits.
+pub async fn count_try(
+    db: impl PgExecutor<'_>,
+    id: Uuid,
+) -> sqlx::Result<Option<(i32, Option<Uuid>)>> {
+    let tried = sqlx::query!(
+        "UPDATE deliveries SET attempts = attempts + 1
+         WHERE id = $1 AND status = 'pending' RETURNING attempts, file_id",
+        id,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(tried.map(|row| (row.attempts, row.file_id)))
+}
+
+/// Takes the oldest waiting delivery of every account outside `busy`. One with a file is taken only
+/// once its file is `uploaded`, and until then the later ones to its chat wait too, so a chat's
+/// messages keep their order. Only the holder of the WhatsApp lock claims, so nothing else races
+/// for these rows.
+pub async fn claim(
+    db: impl PgExecutor<'_>,
+    busy: &[Uuid],
+    uploaded: &[Uuid],
+) -> sqlx::Result<Vec<Claimed>> {
     sqlx::query_as!(
         Claimed,
         r#"UPDATE deliveries SET status = 'sending', attempts = attempts + 1
            WHERE id IN (
-               SELECT DISTINCT ON (user_id) id FROM deliveries
+               SELECT DISTINCT ON (user_id) id FROM deliveries d
                WHERE status = 'pending' AND next_attempt_at <= now() AND user_id <> ALL($1)
+                 AND (file_id IS NULL OR id = ANY($2))
+                 AND NOT EXISTS (
+                     SELECT 1 FROM deliveries earlier
+                     WHERE earlier.user_id = d.user_id
+                       AND earlier.recipient_type = d.recipient_type
+                       AND earlier.recipient = d.recipient
+                       AND earlier.status = 'pending' AND earlier.next_attempt_at <= now()
+                       AND earlier.file_id IS NOT NULL AND earlier.id <> ALL($2)
+                       AND (earlier.next_attempt_at, earlier.created_at)
+                           < (d.next_attempt_at, d.created_at)
+                 )
                ORDER BY user_id, next_attempt_at, created_at
            )
            RETURNING id, user_id, connection_id,
                recipient_type AS "recipient_type: RecipientType", recipient, body, reply_to,
                mentions, react_to, file_id, attempts, held_quote"#,
         busy,
+        uploaded,
     )
     .fetch_all(db)
     .await

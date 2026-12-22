@@ -43,6 +43,7 @@ use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitEx
 use utoipa_scalar::{Scalar, Servable as ScalarServable};
 
 #[tokio::main]
+#[allow(clippy::too_many_lines)]
 async fn main() -> anyhow::Result<()> {
     init_tracing();
 
@@ -94,12 +95,14 @@ async fn main() -> anyhow::Result<()> {
         agent_access: config.agent_access,
         agent_reading,
         max_linked_accounts: config.max_linked_accounts,
+        max_file_mb: config.max_file_mb,
         arrivals,
         waits: WaitSlots::default(),
     };
 
     let (router, api) = server::router();
     let (mcp, mcp_shutdown) = server::mcp::router(state.clone(), config.port);
+    let uploads = server::uploads::router(state.clone());
 
     // `precompressed_*` serves the .br/.gz siblings the web build emits, so the
     // CompressionLayer below only ever has to compress API and docs responses.
@@ -124,6 +127,7 @@ async fn main() -> anyhow::Result<()> {
         .fallback_service(web_pages(&config.web_dir))
         .with_state(state)
         .merge(mcp)
+        .merge(uploads)
         .merge(Scalar::with_url("/api/docs", api))
         .nest_service("/assets", assets_router)
         .layer(Extension(ClientIpHeader(config.client_ip_header)))
@@ -136,7 +140,7 @@ async fn main() -> anyhow::Result<()> {
                     target: "tower_http::trace::make_span",
                     "request",
                     method = %request.method(),
-                    path = request.uri().path(),
+                    path = logged_path(request.uri().path()),
                 )
             }),
         );
@@ -165,6 +169,15 @@ async fn main() -> anyhow::Result<()> {
     pool.close().await;
     tracing::info!("server stopped");
     Ok(())
+}
+
+/// Upload tokens sit in the path; the log names the route without them
+fn logged_path(path: &str) -> &str {
+    if path.starts_with("/uploads/") {
+        "/uploads/{token}"
+    } else {
+        path
+    }
 }
 
 /// The web app's pages: every path that isn't a file gets `index.html`

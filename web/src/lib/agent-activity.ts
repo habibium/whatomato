@@ -131,6 +131,7 @@ const TOOL_PHRASES: Record<string, string> = {
   wait_for_message: 'Waited for a message',
   search_messages: 'Searched messages',
   get_attachment: 'Opened a picture or file',
+  start_upload: 'Started a file upload',
 }
 
 /** Activity names what was tried, so a refused send reads "Tried to send a message". */
@@ -148,6 +149,7 @@ const TRIED: Record<string, string> = {
   wait_for_message: 'Tried to wait for a message',
   search_messages: 'Tried to search messages',
   get_attachment: 'Tried to open a picture or file',
+  start_upload: 'Tried to start a file upload',
 }
 
 const ASKED: Record<string, string> = {

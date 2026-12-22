@@ -79,6 +79,7 @@ fn state(pool: PgPool) -> AppState {
         agent_access: true,
         agent_reading: true,
         max_linked_accounts: None,
+        max_file_mb: 100,
         arrivals: crate::whatsapp::arrivals::Arrivals::default(),
         waits: crate::whatsapp::arrivals::WaitSlots::default(),
     }
@@ -4019,15 +4020,33 @@ mod reading {
 }
 
 mod files {
+    use std::{io, time::Duration};
+
+    use axum::{
+        Router,
+        body::{Body, Bytes, to_bytes},
+        http::{self, StatusCode, header},
+        response::{Html, Redirect},
+        routing::get,
+    };
     use base64::prelude::{BASE64_STANDARD, Engine as _};
+    use futures_util::{StreamExt as _, stream};
+    use serde_json::Value;
+    use tokio::sync::mpsc;
+    use tower::ServiceExt as _;
 
     use super::*;
     use crate::{
-        agents::ops::attachments::{AttachmentInput, GetAttachmentInput, get_attachment},
+        agents::ops::{
+            attachments::{
+                AttachmentInput, GetAttachmentInput, StartUploadInput, get_attachment, start_upload,
+            },
+            fetch,
+        },
         db::outgoing_files,
         whatsapp::{
-            inbox::{Body, Kind},
-            media::{FileKind, MediaRef, open_file},
+            inbox::{self, Kind},
+            media::{FileData, FileKind, MediaRef, PART_SIZE},
         },
     };
 
@@ -4037,6 +4056,7 @@ mod files {
         AttachmentInput {
             data: Some(BASE64_STANDARD.encode(data)),
             url: None,
+            upload: None,
             file_name: Some(name.to_owned()),
             mime_type: None,
         }
@@ -4097,9 +4117,15 @@ mod files {
         assert_eq!(stored.kind, FileKind::Image);
         assert_eq!(stored.mime_type, "image/png");
         assert_eq!(stored.file_name.as_deref(), Some("receipt.png"));
-        let sealed = stored.data.unwrap();
+        assert_eq!(kept(&state, owner, file_id).await, PNG);
+        let sealed = sqlx::query_scalar!(
+            "SELECT data FROM outgoing_file_parts WHERE file_id = $1",
+            file_id
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
         assert!(!sealed.windows(PNG.len()).any(|window| window == PNG));
-        assert_eq!(open_file(&state.cipher, file_id, &sealed).unwrap(), PNG);
         // Another owner can't see it
         let other = user(&state.pool).await;
         assert!(
@@ -4185,7 +4211,7 @@ mod files {
     }
 
     async fn keep_picture(state: &AppState, caller: &Caller, id: &str, media: Option<MediaRef>) {
-        let body = Body {
+        let body = inbox::Body {
             sender_jid: format!("{ADA}@s.whatsapp.net"),
             sender_number: Some(ADA.to_owned()),
             sender_name: None,
@@ -4253,5 +4279,532 @@ mod files {
             refused_code(get_attachment(&state, &unread, open("P1")).await),
             "reading_off"
         );
+    }
+
+    /// The file's bytes, as a send or the owner's page reads them
+    async fn kept(state: &AppState, owner: Uuid, file_id: Uuid) -> Vec<u8> {
+        let stored = outgoing_files::find(&state.pool, file_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
+        let data = outgoing_files::bytes(&state.pool, &state.cipher, file_id, stored)
+            .unwrap()
+            .expect("the file is still kept");
+        match data {
+            FileData::Whole(data) => data,
+            FileData::Parts { size, mut parts } => {
+                let mut data = Vec::new();
+                while let Some(part) = parts.next().await {
+                    data.extend(part.unwrap());
+                }
+                assert_eq!(data.len() as u64, size);
+                data
+            }
+        }
+    }
+
+    /// `length` bytes that differ from place to place, so a part out of its place shows
+    fn sample(length: usize, seed: u8) -> Vec<u8> {
+        (0..=250_u8)
+            .cycle()
+            .skip(usize::from(seed))
+            .take(length)
+            .collect()
+    }
+
+    async fn started(state: &AppState, caller: &Caller, name: &str, size: usize) -> Link {
+        let input = StartUploadInput {
+            file_name: name.to_owned(),
+            size: size as u64,
+            mime_type: None,
+        };
+        let started = start_upload(state, caller, input).await.unwrap();
+        let path = Url::parse(&started.link).unwrap().path().to_owned();
+        Link {
+            id: started.upload_id,
+            path,
+            uploads: crate::uploads::router(state.clone()),
+        }
+    }
+
+    fn put() -> http::request::Builder {
+        http::Request::builder().method("PUT")
+    }
+
+    struct Link {
+        id: Uuid,
+        path: String,
+        uploads: Router,
+    }
+
+    impl Link {
+        async fn send(&self, request: http::request::Builder, body: Body) -> (StatusCode, Value) {
+            let request = request.uri(&self.path).body(body).unwrap();
+            let answer = self.uploads.clone().oneshot(request).await.unwrap();
+            assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store");
+            let status = answer.status();
+            let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+        }
+
+        async fn put(&self, body: impl Into<Body>) -> (StatusCode, Value) {
+            self.send(put(), body.into()).await
+        }
+
+        async fn put_from(&self, first: usize, all: &[u8]) -> (StatusCode, Value) {
+            let last = all.len() - 1;
+            let range = format!("bytes {first}-{last}/{}", all.len());
+            let request = put().header(header::CONTENT_RANGE, range);
+            self.send(request, all[first..].to_vec().into()).await
+        }
+
+        /// How much the link says has arrived, asked with `HEAD`
+        async fn offset(&self) -> usize {
+            let request = http::Request::head(&self.path).body(Body::empty()).unwrap();
+            let answer = self.uploads.clone().oneshot(request).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            let offset = answer.headers()["upload-offset"].to_str().unwrap();
+            offset.parse().unwrap()
+        }
+    }
+
+    /// A body whose bytes arrive as they're sent, and which breaks off if `sender` is dropped
+    /// without an end
+    fn coming() -> (mpsc::Sender<io::Result<Bytes>>, Body) {
+        let (sender, receiver) = mpsc::channel(8);
+        let body = Body::from_stream(stream::unfold(receiver, async |mut receiver| {
+            let next = receiver.recv().await?;
+            Some((next, receiver))
+        }));
+        (sender, body)
+    }
+
+    #[sqlx::test]
+    async fn an_upload_of_many_parts_is_sent_as_it_was(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        connected(&state, owner);
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let data = sample(2 * PART_SIZE + 123, 0);
+        let link = started(&state, &caller, "notes/March.zip", data.len()).await;
+        assert_eq!(link.offset().await, 0);
+
+        // In lengths that line up with no part
+        let chunks: Vec<_> = data
+            .chunks(1_000_003)
+            .map(|chunk| io::Result::Ok(Bytes::copy_from_slice(chunk)))
+            .collect();
+        let (status, answer) = link.put(Body::from_stream(stream::iter(chunks))).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["complete"], true);
+        assert_eq!(answer["received"], data.len());
+
+        // Once it's all here, sending it again changes nothing
+        let (status, answer) = link.put("something else").await;
+        assert_eq!(
+            (status, &answer["complete"]),
+            (StatusCode::OK, &json!(true))
+        );
+
+        let sent = send_message(&state, &caller, with_file("", uploaded(link.id)))
+            .await
+            .unwrap();
+        let file_id = file_of(&state, sent.delivery_id.unwrap()).await;
+        assert_eq!(file_id, link.id);
+        assert_eq!(kept(&state, owner, file_id).await, data);
+        let stored = outgoing_files::find(&state.pool, file_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.file_name.as_deref(), Some("March.zip"));
+        assert_eq!(stored.mime_type, "application/zip");
+        // A link whose file is in a message is over
+        assert_eq!(link.put("again").await.0, StatusCode::NOT_FOUND);
+    }
+
+    fn uploaded(id: Uuid) -> AttachmentInput {
+        AttachmentInput {
+            data: None,
+            url: None,
+            upload: Some(id),
+            file_name: None,
+            mime_type: None,
+        }
+    }
+
+    #[sqlx::test]
+    async fn an_upload_cut_off_goes_on_from_its_last_whole_part(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let data = sample(3 * PART_SIZE, 0);
+        let link = started(&state, &caller, "clip.mp4", data.len()).await;
+
+        let (sender, body) = coming();
+        let first = data[..PART_SIZE + 1000].to_vec();
+        sender.send(Ok(first.into())).await.unwrap();
+        sender.send(Err(io::Error::other("cut"))).await.unwrap();
+        let (status, answer) = link.put(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(answer["received"], PART_SIZE);
+        assert_eq!(answer["complete"], false);
+        assert_eq!(link.offset().await, PART_SIZE);
+
+        // Only from where it stands, and in whole parts
+        assert_eq!(link.put_from(0, &data).await.0, StatusCode::CONFLICT);
+        let half = format!("bytes {PART_SIZE}-{}/{}", PART_SIZE * 2 - 2, data.len());
+        let request = put().header(header::CONTENT_RANGE, half);
+        let body = data[PART_SIZE..PART_SIZE * 2 - 1].to_vec();
+        assert_eq!(
+            link.send(request, body.into()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        let (status, answer) = link.put_from(PART_SIZE, &data).await;
+        assert_eq!(
+            (status, &answer["complete"]),
+            (StatusCode::OK, &json!(true))
+        );
+        assert_eq!(kept(&state, owner, link.id).await, data);
+    }
+
+    #[sqlx::test]
+    async fn going_on_ends_a_request_that_was_cut_off(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let data = sample(3 * PART_SIZE, 0);
+        let link = Arc::new(started(&state, &caller, "clip.mp4", data.len()).await);
+        // Cut off as far as its sender knows, but its next bytes are still on their way
+        let (cut, body) = coming();
+        let first = {
+            let link = Arc::clone(&link);
+            tokio::spawn(async move { link.put(body).await })
+        };
+        cut.send(Ok(data[..PART_SIZE].to_vec().into()))
+            .await
+            .unwrap();
+        while link.offset().await < PART_SIZE {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let (status, answer) = link.put_from(PART_SIZE, &data).await;
+        assert_eq!(
+            (status, &answer["complete"]),
+            (StatusCode::OK, &json!(true))
+        );
+        cut.send(Ok(sample(PART_SIZE, 50).into())).await.unwrap();
+        drop(cut);
+        assert_eq!(first.await.unwrap().0, StatusCode::CONFLICT);
+        assert_eq!(kept(&state, owner, link.id).await, data);
+    }
+
+    #[sqlx::test]
+    async fn two_uploads_of_one_file_never_mix(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let [first, second] = [sample(2 * PART_SIZE, 0), sample(2 * PART_SIZE, 100)];
+        let link = Arc::new(started(&state, &caller, "clip.mp4", first.len()).await);
+        let start_put = |body| {
+            let link = Arc::clone(&link);
+            tokio::spawn(async move { link.put(body).await })
+        };
+        let until = async |offset| {
+            for _ in 0..200 {
+                if link.offset().await == offset {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("the upload never reached {offset}");
+        };
+
+        let (one, body) = coming();
+        let one_put = start_put(body);
+        one.send(Ok(first[..PART_SIZE].to_vec().into()))
+            .await
+            .unwrap();
+        until(PART_SIZE).await;
+        // The second starts the file over and gets as far as the first had, so the first's next
+        // part would fit in the place it expects
+        let (two, body) = coming();
+        let two_put = start_put(body);
+        two.send(Ok(second[..PART_SIZE].to_vec().into()))
+            .await
+            .unwrap();
+        for _ in 0..200 {
+            let round =
+                sqlx::query_scalar!("SELECT round FROM outgoing_files WHERE id = $1", link.id)
+                    .fetch_one(&state.pool)
+                    .await
+                    .unwrap();
+            if round == 2 && link.offset().await == PART_SIZE {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        one.send(Ok(first[PART_SIZE..].to_vec().into()))
+            .await
+            .unwrap();
+        drop(one);
+        assert_eq!(one_put.await.unwrap().0, StatusCode::CONFLICT);
+        two.send(Ok(second[PART_SIZE..].to_vec().into()))
+            .await
+            .unwrap();
+        drop(two);
+        let (status, answer) = two_put.await.unwrap();
+        assert_eq!(
+            (status, &answer["complete"]),
+            (StatusCode::OK, &json!(true))
+        );
+        assert_eq!(kept(&state, owner, link.id).await, second);
+    }
+
+    #[sqlx::test]
+    async fn a_link_takes_only_its_file(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let data = sample(PART_SIZE + 8, 0);
+        let link = started(&state, &caller, "a.pdf", data.len()).await;
+        link.put(data[..PART_SIZE].to_vec()).await;
+        assert_eq!(link.offset().await, PART_SIZE);
+
+        // A page that shows the link, or a preview of it, asks with GET
+        let get = link
+            .send(http::Request::builder().method("GET"), Body::empty())
+            .await;
+        assert_eq!(get.0, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(link.offset().await, PART_SIZE);
+
+        // Longer than the file, with and without saying so
+        let longer = [data.as_slice(), b"!"].concat();
+        assert_eq!(link.put(longer.clone()).await.0, StatusCode::BAD_REQUEST);
+        let chunks = stream::iter(vec![io::Result::Ok(Bytes::from(longer))]);
+        let (status, answer) = link.put(Body::from_stream(chunks)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["complete"], false);
+        let short = put().header(header::CONTENT_LENGTH, "3");
+        assert_eq!(
+            link.send(short, "abc".into()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        sqlx::query!(
+            "UPDATE outgoing_files SET expires_at = now() WHERE id = $1",
+            link.id
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let (status, answer) = link.put(data.clone()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(answer["error"].as_str().unwrap().contains("expired"));
+        let unknown = Link {
+            path: "/uploads/not-a-token".to_owned(),
+            ..started(&state, &caller, "b.pdf", 8).await
+        };
+        assert_eq!(unknown.put("abcdefgh").await.0, StatusCode::NOT_FOUND);
+
+        let off = AppState {
+            agent_access: false,
+            ..state.clone()
+        };
+        let request = http::Request::put(&link.path).body(Body::empty()).unwrap();
+        let answer = crate::uploads::router(off).oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test]
+    async fn an_upload_goes_out_once_and_never_for_another_connection(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        connected(&state, owner);
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let other = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let link = started(&state, &caller, "March.pdf", 8).await;
+        let send = async |caller: &Caller| {
+            send_message(&state, caller, with_file("", uploaded(link.id))).await
+        };
+
+        // Not before all of it is here
+        assert!(matches!(send(&caller).await, Err(OpError::Invalid(_))));
+        link.put("%PDF-1.7").await;
+        assert!(matches!(send(&other).await, Err(OpError::Invalid(_))));
+        assert_eq!(send(&caller).await.unwrap().outcome, SendOutcome::Queued);
+        assert!(matches!(send(&caller).await, Err(OpError::Invalid(_))));
+    }
+
+    #[sqlx::test]
+    async fn uploads_stay_within_the_file_s_size_and_the_connection_s_share(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let start = async |size: u64| {
+            let input = StartUploadInput {
+                file_name: "a.bin".to_owned(),
+                size,
+                mime_type: None,
+            };
+            start_upload(&state, &caller, input).await
+        };
+        for size in [0, 100_000_001] {
+            assert!(matches!(start(size).await, Err(OpError::Invalid(_))));
+        }
+        for _ in 0..10 {
+            start(95_000_000).await.unwrap();
+        }
+        let too_many = start(1).await;
+        assert!(matches!(too_many, Err(OpError::Invalid(why)) if why[0].contains("10 uploads")));
+        // One sent leaves room for another by count, but not by size
+        sqlx::query!(
+            "UPDATE outgoing_files SET received = size WHERE id =
+                 (SELECT id FROM outgoing_files LIMIT 1)"
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let too_much = start(50_000_001).await;
+        assert!(matches!(too_much, Err(OpError::Invalid(why)) if why[0].contains("1000 MB")));
+        start(50_000_000).await.unwrap();
+
+        // A server that takes files over 1 GB holds more than one
+        let mut roomy = state.clone();
+        roomy.max_file_mb = 2000;
+        let input = StartUploadInput {
+            file_name: "film.mkv".to_owned(),
+            size: 2_000_000_000,
+            mime_type: None,
+        };
+        let another = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        start_upload(&roomy, &another, input).await.unwrap();
+
+        let texts_only = connect(&state, owner, &sending(SendLevel::Yes, false)).await;
+        let input = StartUploadInput {
+            file_name: "a.bin".to_owned(),
+            size: 1,
+            mime_type: None,
+        };
+        let refused = start_upload(&state, &texts_only, input).await;
+        assert_eq!(refused_code(refused), "attachments_off");
+    }
+
+    #[sqlx::test]
+    async fn a_fetched_file_is_kept_under_the_name_its_answer_gives(pool: PgPool) {
+        let mut state = state(pool);
+        state.max_file_mb = 16;
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let data = sample(PART_SIZE + 77, 9);
+        let served = data.clone();
+        let app = Router::new()
+            .route("/moved", get(|| async { Redirect::temporary("/file") }))
+            .route(
+                "/file",
+                get(move || {
+                    let data = served.clone();
+                    async move {
+                        let headers = [
+                            (header::CONTENT_TYPE, "application/pdf"),
+                            (
+                                header::CONTENT_DISPOSITION,
+                                "attachment; filename*=UTF-8''March%20report.pdf",
+                            ),
+                        ];
+                        (headers, data)
+                    }
+                }),
+            )
+            .route("/page", get(|| async { Html("<h1>Shared with you</h1>") }))
+            .route(
+                "/endless",
+                get(|| async {
+                    let part = Bytes::from(vec![0; 1_000_000]);
+                    let parts = stream::iter((0..17).map(move |_| io::Result::Ok(part.clone())));
+                    Body::from_stream(parts)
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = fetch::build_client(false).unwrap();
+        let fetch = async |path: &str| {
+            let url = Url::parse(&format!("{server}{path}")).unwrap();
+            let answer = fetch::answer(&http, url).await?;
+            fetch::fetched(&state, &caller, answer).await
+        };
+
+        let id = fetch("/file").await.unwrap();
+        let ready = outgoing_files::find_ready(&state.pool, id, caller.id())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.file_name.as_deref(), Some("March report.pdf"));
+        assert_eq!(ready.mime_type, "application/pdf");
+        assert_eq!(kept(&state, owner, id).await, data);
+        // The redirect goes to this machine, which is as far as a fetch may not go
+        assert!(matches!(fetch("/moved").await, Err(OpError::Invalid(_))));
+        assert!(matches!(fetch("/page").await, Err(OpError::Invalid(_))));
+        assert!(matches!(fetch("/endless").await, Err(OpError::Invalid(_))));
+        let left = sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM outgoing_files"#)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+
+    #[sqlx::test]
+    async fn a_file_waits_as_long_as_its_request_can(pool: PgPool) {
+        let state = state(pool);
+        let owner = user(&state.pool).await;
+        let caller = connect(&state, owner, &sending(SendLevel::Yes, true)).await;
+        let link = started(&state, &caller, "March.pdf", 8).await;
+        let unsent = started(&state, &caller, "April.pdf", 8).await;
+        let unfinished = started(&state, &caller, "May.pdf", 8).await;
+        let under_way = started(&state, &caller, "June.pdf", 8).await;
+        link.put("%PDF-1.7").await;
+        unsent.put("%PDF-1.7").await;
+        sqlx::query!(
+            "UPDATE outgoing_files SET created_at = now() - interval '26 hours',
+                 attached_at = CASE WHEN id = $1 THEN now() - interval '24 hours' END
+             WHERE id = $1 OR id = $2",
+            link.id,
+            unsent.id,
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "UPDATE outgoing_files SET expires_at = now() WHERE id = $1",
+            unfinished.id
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        // Asked for a day ago, so the owner could still have said yes an hour ago
+        outgoing_files::release_stale(&state.pool).await.unwrap();
+        assert_eq!(kept(&state, owner, link.id).await, b"%PDF-1.7");
+        for (id, stays) in [
+            (unsent.id, false),
+            (unfinished.id, false),
+            (under_way.id, true),
+        ] {
+            let found = outgoing_files::find(&state.pool, id, owner).await;
+            assert_eq!(found.unwrap().is_some(), stays);
+        }
+
+        sqlx::query!("UPDATE outgoing_files SET attached_at = now() - interval '26 hours'")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        outgoing_files::release_stale(&state.pool).await.unwrap();
+        let stored = outgoing_files::find(&state.pool, link.id, owner)
+            .await
+            .unwrap()
+            .unwrap();
+        let bytes = outgoing_files::bytes(&state.pool, &state.cipher, link.id, stored).unwrap();
+        assert!(bytes.is_none());
     }
 }

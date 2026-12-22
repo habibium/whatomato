@@ -17,6 +17,7 @@ mod rate_limit;
 mod routes;
 pub mod scheduler;
 pub mod state;
+pub mod uploads;
 pub mod whatsapp;
 
 use axum::{Router, middleware, routing::any};

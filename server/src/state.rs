@@ -38,6 +38,8 @@ pub struct AppState {
     pub agent_reading: bool,
     /// `MAX_LINKED_ACCOUNTS`: how many WhatsApp accounts may be linked at once
     pub max_linked_accounts: Option<NonZeroU32>,
+    /// `MAX_FILE_MB`: the largest file an agent may send, in decimal megabytes
+    pub max_file_mb: u32,
     /// Wakes a `wait_for_message` when a chat keeps a new message
     pub arrivals: Arrivals,
     /// How many of those waits are open
@@ -49,5 +51,11 @@ impl AppState {
     #[must_use]
     pub fn secure_cookies(&self) -> bool {
         self.app_url.scheme() == "https"
+    }
+
+    /// The largest file an agent may send, in bytes
+    #[must_use]
+    pub const fn max_file_bytes(&self) -> u64 {
+        crate::config::max_file_bytes(self.max_file_mb)
     }
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET created_at = now() - interval '26 hours',\n                 attached_at = CASE WHEN id = $1 THEN now() - interval '24 hours' END\n             WHERE id = $1 OR id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "053f39af68530e8bd216c6075a3b7cf361a72327ff6690556fda5ebfe3653151"
+}

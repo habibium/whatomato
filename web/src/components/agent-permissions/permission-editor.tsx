@@ -221,7 +221,7 @@ function ChatsSection({ value, onChange }: SectionProps) {
         ) : null}
         <CheckboxInput
           label="It may send pictures and files"
-          description="Up to 16 MB each, wherever it may send, under the same rules as its messages."
+          description="Wherever it may send, under the same rules as its messages."
           value={value.attachments?.send === true}
           onChange={(send) => onChange(updateAttachments(value, { send }))}
         />

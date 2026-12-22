@@ -9,7 +9,7 @@ use validator::ValidationErrors;
 
 use super::{
     Caller, More, OpError, Page, Seen, Trace, approval_url, ask,
-    attachments::{self, AttachmentInput, hold},
+    attachments::{self, AttachmentInput, Prepared, hold},
     chat_facts, facts, lock,
     review::{Request, SendRequest},
     tell_owner, whatsapp_ready,
@@ -26,7 +26,7 @@ use crate::{
     scheduler::{DeliveryStatus, RecipientType, draft, variables},
     state::AppState,
     whatsapp::{
-        media::{FileKind, FileNote, OutgoingFile},
+        media::{FileKind, FileNote},
         tags,
     },
 };
@@ -58,8 +58,9 @@ pub struct SendInput {
     /// tagged.
     #[serde(default)]
     pub mentions: Vec<String>,
-    /// A picture or file to send, up to 16 MB, with `body` as its caption. Needs the owner's
-    /// permission to send files.
+    /// A picture or file to send, with `body` as its caption. Needs the owner's permission to
+    /// send files. Give a file on your computer by `upload`, from `start_upload`, one on the web by
+    /// `url`, and only a tiny one by `data`.
     pub attachment: Option<AttachmentInput>,
 }
 
@@ -188,12 +189,13 @@ async fn attached(
     caller: &Caller,
     attachment: Option<AttachmentInput>,
     body: &str,
-) -> Result<Option<OutgoingFile>, OpError> {
+) -> Result<Option<Prepared>, OpError> {
     let Some(attachment) = attachment else {
         return Ok(None);
     };
     let file = attachments::outgoing(state, caller, attachment).await?;
     if file.kind == FileKind::Audio && !body.trim().is_empty() {
+        file.discard(state).await;
         return Err(OpError::invalid(
             "Audio goes without a caption. Send it with an empty `body`, and the text as a \
              message of its own.",
@@ -207,12 +209,10 @@ async fn held(
     transaction: &mut PgConnection,
     state: &AppState,
     caller: &Caller,
-    file: Option<&OutgoingFile>,
+    file: Option<&Prepared>,
 ) -> Result<Option<FileNote>, OpError> {
     match file {
-        Some(file) => Ok(Some(
-            hold(transaction, state, caller.user_id(), file).await?,
-        )),
+        Some(file) => Ok(Some(hold(transaction, state, caller, file).await?)),
         None => Ok(None),
     }
 }
@@ -236,7 +236,7 @@ pub async fn send_message(
 async fn run_send(
     state: &AppState,
     caller: &Caller,
-    input: SendInput,
+    mut input: SendInput,
     trace: &mut Trace,
 ) -> Result<SendResult, OpError> {
     let mut errors = ValidationErrors::new();
@@ -249,8 +249,24 @@ async fn run_send(
         draft::check_timezone(timezone, &mut errors);
     }
     draft::finish(errors)?;
-    let file = attached(state, caller, input.attachment, &input.body).await?;
+    let attachment = input.attachment.take();
+    let file = attached(state, caller, attachment, &input.body).await?;
+    let result = finish_send(state, caller, input, file.as_ref(), trace).await;
+    if result.is_err()
+        && let Some(file) = &file
+    {
+        file.discard(state).await;
+    }
+    result
+}
 
+async fn finish_send(
+    state: &AppState,
+    caller: &Caller,
+    input: SendInput,
+    file: Option<&Prepared>,
+    trace: &mut Trace,
+) -> Result<SendResult, OpError> {
     let recipient = input.recipient_type.normalized(&input.recipient);
     let chat = ChatRef {
         recipient_type: input.recipient_type,
@@ -293,7 +309,7 @@ async fn run_send(
                     body: &body,
                     mentions: &mentions,
                     quoted: quoted_message.as_ref(),
-                    file: file.as_ref(),
+                    file,
                 },
             )
             .await?;
@@ -313,7 +329,7 @@ async fn run_send(
                     name: known.name,
                     mentions,
                     quoted: quoted_message.as_ref(),
-                    file: file.as_ref(),
+                    file,
                 },
             )
             .await?;
@@ -340,7 +356,7 @@ struct Outgoing<'a> {
     body: &'a str,
     mentions: &'a [String],
     quoted: Option<&'a Quoted>,
-    file: Option<&'a OutgoingFile>,
+    file: Option<&'a Prepared>,
 }
 
 async fn queue_message(
@@ -400,7 +416,7 @@ struct PendingSend<'a> {
     name: Option<String>,
     mentions: Vec<String>,
     quoted: Option<&'a Quoted>,
-    file: Option<&'a OutgoingFile>,
+    file: Option<&'a Prepared>,
 }
 
 async fn ask_to_send(

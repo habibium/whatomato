@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outgoing_files SET data = NULL WHERE id = $1 AND data IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "32c753e2819e239a5816abaaaef9fbd97867d47f64e046ed618e6f481da9a47c"
+}

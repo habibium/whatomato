@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE deliveries SET status = 'sending', attempts = attempts + 1\n           WHERE id IN (\n               SELECT DISTINCT ON (user_id) id FROM deliveries\n               WHERE status = 'pending' AND next_attempt_at <= now() AND user_id <> ALL($1)\n               ORDER BY user_id, next_attempt_at, created_at\n           )\n           RETURNING id, user_id, connection_id,\n               recipient_type AS \"recipient_type: RecipientType\", recipient, body, reply_to,\n               mentions, react_to, file_id, attempts, held_quote",
+  "query": "UPDATE deliveries SET status = 'sending', attempts = attempts + 1\n           WHERE id IN (\n               SELECT DISTINCT ON (user_id) id FROM deliveries d\n               WHERE status = 'pending' AND next_attempt_at <= now() AND user_id <> ALL($1)\n                 AND (file_id IS NULL OR id = ANY($2))\n                 AND NOT EXISTS (\n                     SELECT 1 FROM deliveries earlier\n                     WHERE earlier.user_id = d.user_id\n                       AND earlier.recipient_type = d.recipient_type\n                       AND earlier.recipient = d.recipient\n                       AND earlier.status = 'pending' AND earlier.next_attempt_at <= now()\n                       AND earlier.file_id IS NOT NULL AND earlier.id <> ALL($2)\n                       AND (earlier.next_attempt_at, earlier.created_at)\n                           < (d.next_attempt_at, d.created_at)\n                 )\n               ORDER BY user_id, next_attempt_at, created_at\n           )\n           RETURNING id, user_id, connection_id,\n               recipient_type AS \"recipient_type: RecipientType\", recipient, body, reply_to,\n               mentions, react_to, file_id, attempts, held_quote",
   "describe": {
     "columns": [
       {
@@ -138,6 +138,7 @@
     ],
     "parameters": {
       "Left": [
+        "UuidArray",
         "UuidArray"
       ]
     },
@@ -156,5 +157,5 @@
       true
     ]
   },
-  "hash": "eaa16e3e5f061152c1926d34880dfa592b478ce76d7ca356da4e6040196d0857"
+  "hash": "afb5f9b37a4e5772719a5cebb58ccea23087137815a8c81c3b949284817d877a"
 }

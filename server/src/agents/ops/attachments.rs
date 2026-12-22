@@ -1,7 +1,7 @@
 //! `get_attachment`, and the file `send_message` may carry
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -24,9 +24,10 @@ use crate::{
     },
     scheduler::{RecipientType, draft},
     state::AppState,
+    uploads,
     whatsapp::{
         inbox::Kind,
-        media::{FILE_MAX, FileGone, FileKind, FileNote, OutgoingFile, seal_file},
+        media::{FILE_MAX, FileGone, FileKind, FileNote},
         supervisor::{CommandError, Download},
     },
 };
@@ -228,80 +229,111 @@ fn unopened(error: CommandError) -> OpError {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AttachmentInput {
-    /// The file's bytes in base64. Suits a small file; a large one is better given by `url`.
+    /// The file's bytes in base64, up to 16 MB. Suits only a small file: give a larger one, or any
+    /// file on the computer you run commands on, by `upload`.
     pub data: Option<String>,
     /// An https address Whatomato fetches the file from, on the public internet
     pub url: Option<String>,
-    /// Its name, as a document shows it. Taken from the address when left out.
+    /// The `upload_id` from `start_upload`, once the file went to its link
+    pub upload: Option<Uuid>,
+    /// Its name, as a document shows it. Taken from the upload or the address when left out.
     pub file_name: Option<String>,
-    /// Its type, such as image/jpeg or application/pdf. Taken from the address's answer or the
-    /// file name when left out. A JPEG or PNG goes as a picture, an MP4 as a video, audio as
-    /// audio, and anything else as a file to download.
+    /// Its type, such as image/jpeg or application/pdf. Taken from the upload, the address's
+    /// answer or the file name when left out. A JPEG or PNG goes as a picture, an MP4 as a video,
+    /// audio as audio, and anything else as a file to download, as does a picture or audio over
+    /// 16 MB or a video over 64 MB.
     pub mime_type: Option<String>,
 }
 
-/// The file an agent asked to send, read and checked
-///
-/// # Errors
-/// [`OpError::Refused`] unless the grant lets it send files, [`OpError::Invalid`] for a file that
-/// isn't given exactly one way, is too large, or can't be fetched.
-pub async fn outgoing(
-    state: &AppState,
-    caller: &Caller,
-    input: AttachmentInput,
-) -> Result<OutgoingFile, OpError> {
-    if !caller.grant.attachments.send {
-        return Err(attachments_off(caller, "send"));
-    }
-    let (data, answered_type, url_name) = match (input.data, input.url) {
-        (Some(data), None) => {
-            let data = BASE64_STANDARD
-                .decode(data.trim())
-                .map_err(|_| OpError::invalid("`attachment.data` isn't base64."))?;
-            (data, None, None)
+/// A file an agent asked to send, checked and ready for the send to take
+#[derive(Debug)]
+pub struct Prepared {
+    pub kind: FileKind,
+    mime_type: String,
+    file_name: Option<String>,
+    size: i64,
+    source: Source,
+}
+
+#[derive(Debug)]
+enum Source {
+    Inline(Vec<u8>),
+    /// Fetched for this send alone
+    Fetched(Uuid),
+    Uploaded(Uuid),
+}
+
+impl Prepared {
+    fn new(naming: Naming, size: usize, source: Source) -> Self {
+        let (file_name, mime_type) = naming.settle();
+        Self {
+            kind: FileKind::sized(&mime_type, size as u64),
+            mime_type,
+            file_name,
+            size: i64::try_from(size).unwrap_or(i64::MAX),
+            source,
         }
-        (None, Some(url)) => super::fetch::file(state, &url).await?,
-        _ => {
-            return Err(OpError::invalid(
-                "Give the attachment either as `data` or as `url`, not both or neither.",
-            ));
+    }
+
+    /// Deletes a file fetched for a send that isn't happening. An upload stays for another try.
+    pub async fn discard(&self, state: &AppState) {
+        if let Source::Fetched(id) = self.source
+            && let Err(error) = outgoing_files::discard(&state.pool, id).await
+        {
+            tracing::warn!(file = %id, ?error, "couldn't delete a fetched file");
         }
-    };
-    if data.is_empty() {
-        return Err(OpError::invalid("The attachment is empty."));
     }
-    if data.len() > FILE_MAX {
-        return Err(OpError::invalid("The attachment is larger than 16 MB."));
+}
+
+/// What's known of a file's name and type
+struct Naming {
+    file_name: Option<String>,
+    mime_type: Option<String>,
+}
+
+impl Naming {
+    /// The last part of the name, and the type, else what the name's ending usually means
+    fn settle(self) -> (Option<String>, String) {
+        let file_name = self.file_name.as_deref().and_then(base_name);
+        let mime_type = self
+            .mime_type
+            .as_deref()
+            .map(|mime| {
+                mime.split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase()
+            })
+            .filter(|mime| mime.contains('/') && mime != UNKNOWN_TYPE)
+            .or_else(|| {
+                let guessed = file_name.as_deref().and_then(type_of_name)?;
+                Some(guessed.to_owned())
+            })
+            .unwrap_or_else(|| UNKNOWN_TYPE.to_owned());
+        (file_name, mime_type)
     }
-    let file_name = input
-        .file_name
-        .or(url_name)
-        .map(|name| name.trim().chars().take(255).collect::<String>())
-        .filter(|name| !name.is_empty());
-    let mime_type = input
-        .mime_type
-        .or(answered_type)
-        .map(|mime| {
-            mime.split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_lowercase()
-        })
-        .filter(|mime| mime.contains('/'))
-        .or_else(|| {
-            file_name
-                .as_deref()
-                .and_then(type_of_name)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "application/octet-stream".to_owned());
-    Ok(OutgoingFile {
-        kind: FileKind::of(&mime_type),
-        mime_type,
-        file_name,
-        data,
-    })
+
+    fn or(self, file_name: Option<String>, mime_type: String) -> Self {
+        Self {
+            file_name: self.file_name.or(file_name),
+            mime_type: self.mime_type.or(Some(mime_type)),
+        }
+    }
+}
+
+const UNKNOWN_TYPE: &str = "application/octet-stream";
+
+fn base_name(name: &str) -> Option<String> {
+    let name: String = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(255)
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// The type a file name's extension usually means
@@ -328,39 +360,253 @@ fn type_of_name(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Holds the file for its send, sealed, until the send is over
+/// The file an agent asked to send, read and checked
 ///
 /// # Errors
-/// [`OpError::Internal`] when it can't be sealed or written.
+/// [`OpError::Refused`] unless the grant lets it send files, [`OpError::Invalid`] for a file that
+/// isn't given exactly one way, is too large, can't be fetched, or isn't a complete upload of this
+/// connection's that no send took.
+pub async fn outgoing(
+    state: &AppState,
+    caller: &Caller,
+    input: AttachmentInput,
+) -> Result<Prepared, OpError> {
+    if !caller.grant.attachments.send {
+        return Err(attachments_off(caller, "send"));
+    }
+    let naming = Naming {
+        file_name: input.file_name,
+        mime_type: input.mime_type,
+    };
+    match (input.data, input.url, input.upload) {
+        (Some(data), None, None) => {
+            let data = BASE64_STANDARD
+                .decode(data.trim())
+                .map_err(|_| OpError::invalid("`attachment.data` isn't base64."))?;
+            if data.is_empty() {
+                return Err(OpError::invalid("The attachment is empty."));
+            }
+            if data.len() > FILE_MAX {
+                return Err(OpError::invalid(
+                    "A file given as `data` can be at most 16 MB. Give a larger one by `upload`.",
+                ));
+            }
+            Ok(Prepared::new(naming, data.len(), Source::Inline(data)))
+        }
+        (None, Some(url), None) => {
+            let id = super::fetch::file(state, caller, &url).await?;
+            stored(state, caller, naming, Source::Fetched(id)).await
+        }
+        (None, None, Some(id)) => stored(state, caller, naming, Source::Uploaded(id)).await,
+        _ => Err(OpError::invalid(
+            "Give the attachment one way: as `data`, `url` or `upload`.",
+        )),
+    }
+}
+
+async fn stored(
+    state: &AppState,
+    caller: &Caller,
+    naming: Naming,
+    source: Source,
+) -> Result<Prepared, OpError> {
+    let (Source::Fetched(id) | Source::Uploaded(id)) = &source else {
+        return Err(OpError::Internal(anyhow::anyhow!("nothing is stored yet")));
+    };
+    let ready = outgoing_files::find_ready(&state.pool, *id, caller.id())
+        .await?
+        .ok_or_else(|| OpError::invalid(NOT_READY))?;
+    let size = usize::try_from(ready.size).unwrap_or(usize::MAX);
+    let naming = naming.or(ready.file_name, ready.mime_type);
+    Ok(Prepared::new(naming, size, source))
+}
+
+const NOT_READY: &str = "That upload isn't ready to send: its file hasn't all arrived, it's in \
+                         another message already, or it belongs to another connection. Start one \
+                         with start_upload.";
+
+/// Gives the send its file, sealed, in the transaction the send is recorded in
+///
+/// # Errors
+/// [`OpError::Internal`] when it can't be sealed or written, [`OpError::Invalid`] when another send
+/// took it first.
 pub async fn hold(
     db: &mut PgConnection,
     state: &AppState,
-    user_id: Uuid,
-    file: &OutgoingFile,
+    caller: &Caller,
+    file: &Prepared,
 ) -> Result<FileNote, OpError> {
-    let id = Uuid::new_v4();
-    let sealed = seal_file(&state.cipher, id, &file.data).map_err(OpError::Internal)?;
-    let size = i32::try_from(file.data.len()).unwrap_or(i32::MAX);
-    outgoing_files::save(
-        db,
-        NewFile {
-            id,
-            user_id,
-            kind: file.kind,
-            mime_type: &file.mime_type,
-            file_name: file.file_name.as_deref(),
-            size,
-            sealed: &sealed,
-        },
-    )
-    .await?;
+    let id = match &file.source {
+        Source::Inline(data) => {
+            let id = Uuid::new_v4();
+            let new = NewFile {
+                id,
+                user_id: caller.user_id(),
+                connection_id: Some(caller.id()),
+                kind: file.kind,
+                mime_type: &file.mime_type,
+                file_name: file.file_name.as_deref(),
+                size: file.size,
+                link: None,
+                attached: true,
+            };
+            outgoing_files::save(&mut *db, new).await?;
+            outgoing_files::save_whole(db, &state.cipher, id, data).await?;
+            id
+        }
+        Source::Fetched(id) | Source::Uploaded(id) => {
+            let taken = outgoing_files::attach(
+                db,
+                *id,
+                caller.id(),
+                file.kind,
+                &file.mime_type,
+                file.file_name.as_deref(),
+            )
+            .await?;
+            if !taken {
+                return Err(OpError::invalid(NOT_READY));
+            }
+            *id
+        }
+    };
     Ok(FileNote {
         id,
         kind: file.kind,
         mime_type: file.mime_type.clone(),
         file_name: file.file_name.clone(),
-        size: file.data.len() as u64,
+        size: file.size.unsigned_abs(),
     })
+}
+
+/// Uploads one connection may have under way
+const UNFINISHED_MAX: i64 = 10;
+/// What one owner's files waiting to go out may come to, or twice the largest file when that's more
+const HELD_MAX: u64 = 1_000_000_000;
+const LINK_LASTS: TimeDelta = TimeDelta::hours(1);
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct StartUploadInput {
+    /// The file's name, as a document shows it
+    pub file_name: String,
+    /// The file's size in bytes, exactly
+    pub size: u64,
+    /// Its type, such as image/jpeg or application/pdf. Taken from the name when left out.
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StartedUpload {
+    /// For `send_message`'s `attachment.upload`, once the file went to `link`
+    pub upload_id: Uuid,
+    /// Where the file's bytes go, with a PUT
+    pub link: String,
+    /// The link works until then
+    pub expires_at: DateTime<Utc>,
+    /// Sends the file, with its path in place of FILE
+    pub command: String,
+    /// What to do next, and how to go on after a cut
+    pub message: String,
+}
+
+/// A link an agent sends a file to, so its bytes never pass through the model
+///
+/// # Errors
+/// [`OpError::Refused`] unless the grant lets it send files, [`OpError::Invalid`] for an empty file
+/// or one over the limit, or while too much is waiting already.
+pub async fn start_upload(
+    state: &AppState,
+    caller: &Caller,
+    input: StartUploadInput,
+) -> Result<StartedUpload, OpError> {
+    let trace = Trace::new("start_upload");
+    let result = run_start_upload(state, caller, input).await;
+    trace.finish(state, caller, &result).await;
+    result
+}
+
+async fn run_start_upload(
+    state: &AppState,
+    caller: &Caller,
+    input: StartUploadInput,
+) -> Result<StartedUpload, OpError> {
+    if !caller.grant.attachments.send {
+        return Err(attachments_off(caller, "send"));
+    }
+    if input.size == 0 {
+        return Err(OpError::invalid("The file is empty."));
+    }
+    if input.size > state.max_file_bytes() {
+        return Err(too_large(state));
+    }
+    if outgoing_files::unfinished(&state.pool, caller.id()).await? >= UNFINISHED_MAX {
+        return Err(OpError::invalid(
+            "This connection has 10 uploads under way already. Finish some of them, or wait for \
+             their links to expire.",
+        ));
+    }
+    let size = i64::try_from(input.size).unwrap_or(i64::MAX);
+    room(state, caller, size).await?;
+    let naming = Naming {
+        file_name: Some(input.file_name),
+        mime_type: input.mime_type,
+    };
+    let (file_name, mime_type) = naming.settle();
+    let (token, hash) = uploads::new_token()?;
+    let id = Uuid::new_v4();
+    let expires_at = Utc::now() + LINK_LASTS;
+    let new = NewFile {
+        id,
+        user_id: caller.user_id(),
+        connection_id: Some(caller.id()),
+        kind: FileKind::sized(&mime_type, input.size),
+        mime_type: &mime_type,
+        file_name: file_name.as_deref(),
+        size,
+        link: Some((&hash, expires_at)),
+        attached: false,
+    };
+    outgoing_files::save(&state.pool, new).await?;
+    let link = format!(
+        "{}/uploads/{token}",
+        state.app_url.as_str().trim_end_matches('/')
+    );
+    Ok(StartedUpload {
+        upload_id: id,
+        command: format!("curl --fail-with-body -sS -T 'FILE' '{link}'"),
+        message: format!(
+            "Run `command` with the file's path in place of FILE (as `curl.exe` on Windows). Once \
+             it answers with complete true, give upload_id to send_message as attachment.upload. \
+             If it's cut off, what arrived is kept: `curl -sI '{link}'` shows it as \
+             upload-offset. To go on, put that number in place of both Ns in `tail -c +$((N+1)) \
+             'FILE' | curl --fail-with-body -sS -T - -H 'Content-Range: bytes N-{last}/{size}' \
+             '{link}'`.",
+            last = size - 1,
+        ),
+        link,
+        expires_at,
+    })
+}
+
+/// Refuses a file of `size` bytes when the owner's files waiting to go out leave no room for it
+pub(super) async fn room(state: &AppState, caller: &Caller, size: i64) -> Result<(), OpError> {
+    let most = HELD_MAX.max(2 * state.max_file_bytes());
+    let held = outgoing_files::held_bytes(&state.pool, caller.user_id()).await?;
+    if held.saturating_add(size).unsigned_abs() <= most {
+        return Ok(());
+    }
+    Err(OpError::invalid(&format!(
+        "The owner's files waiting to go out leave no room for this one: together they can be at \
+         most {} MB. Send it after some of them have gone.",
+        most / 1_000_000
+    )))
+}
+
+pub(super) fn too_large(state: &AppState) -> OpError {
+    OpError::invalid(&format!(
+        "A file can be at most {} MB here.",
+        state.max_file_mb
+    ))
 }
 
 #[cfg(test)]

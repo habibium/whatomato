@@ -16,7 +16,10 @@ use super::{
     inbox::History,
     media::OutgoingFile,
     status::{Status, StopReason},
-    supervisor::{self, Context, Extras, Handle, Quote, ReactTarget, Recipient, SendFailure},
+    supervisor::{
+        self, Attached, Context, Extras, Handle, Quote, ReactTarget, Recipient, SendFailure,
+        UploadedFile,
+    },
 };
 use crate::db::whatsapp_accounts::{self, Account};
 
@@ -171,7 +174,7 @@ impl WhatsApp {
         body: String,
         quote: Option<Quote>,
         mentions: Vec<String>,
-        file: Option<OutgoingFile>,
+        file: Option<Attached>,
     ) -> Result<(), SendFailure> {
         let handle = self.lock().get(&user_id).cloned();
         let Some(handle) = handle else {
@@ -188,6 +191,22 @@ impl WhatsApp {
                 },
             )
             .await
+    }
+
+    /// Takes `file` to WhatsApp's servers ahead of the message that will carry it
+    ///
+    /// # Errors
+    /// Why it didn't go up.
+    pub async fn upload(
+        &self,
+        user_id: Uuid,
+        file: OutgoingFile,
+    ) -> Result<UploadedFile, SendFailure> {
+        let handle = self.lock().get(&user_id).cloned();
+        let Some(handle) = handle else {
+            return Err(SendFailure::NotLinked);
+        };
+        handle.upload(file).await
     }
 
     /// Reacts to a kept message with `emoji`, an empty one taking the owner's reaction back

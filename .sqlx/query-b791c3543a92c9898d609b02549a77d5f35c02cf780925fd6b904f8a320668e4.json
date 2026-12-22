@@ -1,27 +1,27 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, error FROM deliveries WHERE id = $1",
+  "query": "UPDATE deliveries SET attempts = attempts + 1\n         WHERE id = $1 AND status = 'pending' RETURNING attempts, file_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "status",
-        "type_info": "Text",
+        "name": "attempts",
+        "type_info": "Int4",
         "origin": {
           "Table": {
             "table": "deliveries",
-            "name": "status"
+            "name": "attempts"
           }
         }
       },
       {
         "ordinal": 1,
-        "name": "error",
-        "type_info": "Text",
+        "name": "file_id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "deliveries",
-            "name": "error"
+            "name": "file_id"
           }
         }
       }
@@ -36,5 +36,5 @@
       true
     ]
   },
-  "hash": "59a92ddab6ad1a47c235c162ddbc3a4b0f902e1fe22a2b9908154bdb3abe917e"
+  "hash": "b791c3543a92c9898d609b02549a77d5f35c02cf780925fd6b904f8a320668e4"
 }

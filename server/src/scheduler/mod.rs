@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tokio::{
     sync::oneshot,
-    task::{JoinHandle, JoinSet},
+    task::{self, JoinError, JoinHandle, JoinSet},
     time::{MissedTickBehavior, interval, timeout},
 };
 use utoipa::ToSchema;
@@ -27,13 +27,13 @@ use crate::{
     },
     crypto::Cipher,
     db::{
-        deliveries::{self, Claimed, NewDelivery},
+        deliveries::{self, Claimed, NewDelivery, WaitingFile},
         outgoing_files, scheduled_messages,
     },
     whatsapp::{
         manager::WhatsApp,
-        media::{OutgoingFile, open_file},
-        supervisor::{Recipient, SendFailure},
+        media::{OutgoingFile, UploadedFile},
+        supervisor::{Attached, Recipient, SendFailure},
     },
 };
 
@@ -53,6 +53,9 @@ const RETRY_WAITS: [Duration; 5] = [
 ];
 const INTERRUPTED: &str =
     "The server restarted during this send, so it may or may not have gone out";
+/// How many files go to WhatsApp at once
+const UPLOADS_PER_ACCOUNT: i64 = 2;
+const UPLOADS_IN_ALL: usize = 4;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema, sqlx::Type,
@@ -169,6 +172,9 @@ pub enum DeliveryStatus {
 
 /// What the scheduler needs from WhatsApp, apart so tests can run without a connection
 pub trait Sender: Clone + Send + Sync + 'static {
+    /// A file on WhatsApp's servers, ready for a message to carry
+    type Uploaded: Send + 'static;
+
     /// Resolves once this server may send
     fn ready(&self) -> impl Future<Output = ()> + Send;
 
@@ -179,8 +185,15 @@ pub trait Sender: Clone + Send + Sync + 'static {
         body: String,
         quote: Option<crate::whatsapp::supervisor::Quote>,
         mentions: Vec<String>,
-        file: Option<OutgoingFile>,
+        file: Option<Self::Uploaded>,
     ) -> impl Future<Output = Result<(), SendFailure>> + Send;
+
+    /// Takes `file` to WhatsApp ahead of the message that will carry it
+    fn upload(
+        &self,
+        user_id: Uuid,
+        file: OutgoingFile,
+    ) -> impl Future<Output = Result<Self::Uploaded, SendFailure>> + Send;
 
     /// Reacts to `message_id` with `emoji`; an empty one takes the owner's reaction back
     fn react(
@@ -195,6 +208,8 @@ pub trait Sender: Clone + Send + Sync + 'static {
 }
 
 impl Sender for WhatsApp {
+    type Uploaded = UploadedFile;
+
     async fn ready(&self) {
         self.may_send().await;
     }
@@ -206,10 +221,14 @@ impl Sender for WhatsApp {
         body: String,
         quote: Option<crate::whatsapp::supervisor::Quote>,
         mentions: Vec<String>,
-        file: Option<OutgoingFile>,
+        file: Option<UploadedFile>,
     ) -> Result<(), SendFailure> {
-        self.send_text(user_id, to, body, quote, mentions, file)
+        self.send_text(user_id, to, body, quote, mentions, file.map(Attached::from))
             .await
+    }
+
+    async fn upload(&self, user_id: Uuid, file: OutgoingFile) -> Result<UploadedFile, SendFailure> {
+        self.upload(user_id, file).await
     }
 
     async fn react(
@@ -271,6 +290,7 @@ async fn run(
     let mut sends = JoinSet::new();
     // By task, so a send that panics can't leave its account busy for good
     let mut busy = HashMap::new();
+    let mut uploads = Uploads::new();
     let mut ticks = interval(TICK);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -280,20 +300,29 @@ async fn run(
                 let task = finished.map_or_else(|error| error.id(), |(task, ())| task);
                 busy.remove(&task);
             }
+            Some(finished) = uploads.tasks.join_next_with_id() => {
+                uploads.finished(&pool, finished).await;
+            }
             _ = ticks.tick() => {
                 if let Err(error) = enqueue_due(&pool, &cipher, Utc::now(), agent_access).await {
                     tracing::warn!(?error, "couldn't enqueue due messages");
                 }
+                uploads.forget_gone(&pool).await;
+                if let Err(error) = uploads.start(&pool, &cipher, &sender).await {
+                    tracing::warn!(?error, "couldn't start uploads");
+                }
                 let holding: Vec<Uuid> = busy.values().copied().collect();
-                match deliveries::claim(&pool, &holding).await {
+                match deliveries::claim(&pool, &holding, &uploads.done()).await {
                     Ok(claimed) => {
                         for delivery in claimed {
                             let user_id = delivery.user_id;
+                            let file = uploads.done.remove(&delivery.id);
                             let send = sends.spawn(deliver(
                                 pool.clone(),
                                 cipher.clone(),
                                 sender.clone(),
                                 delivery,
+                                file,
                             ));
                             busy.insert(send.id(), user_id);
                         }
@@ -304,6 +333,135 @@ async fn run(
         }
     }
     let _ = timeout(DRAIN_LIMIT, sends.join_all()).await;
+}
+
+/// Files going to WhatsApp ahead of their messages. An account sends one message at a time and a
+/// large file can take minutes, so a message waits here for its file instead of in its turn.
+struct Uploads<S: Sender> {
+    tasks: JoinSet<Result<S::Uploaded, SendFailure>>,
+    /// The message each task's file is for, and its account
+    under_way: HashMap<task::Id, (Uuid, Uuid)>,
+    done: HashMap<Uuid, S::Uploaded>,
+}
+
+impl<S: Sender> Uploads<S> {
+    fn new() -> Self {
+        Self {
+            tasks: JoinSet::new(),
+            under_way: HashMap::new(),
+            done: HashMap::new(),
+        }
+    }
+
+    /// The messages whose file is up
+    fn done(&self) -> Vec<Uuid> {
+        self.done.keys().copied().collect()
+    }
+
+    /// Starts on the files of due messages, as far as the limits allow
+    async fn start(&mut self, pool: &PgPool, cipher: &Cipher, sender: &S) -> sqlx::Result<()> {
+        if self.under_way.len() >= UPLOADS_IN_ALL {
+            return Ok(());
+        }
+        let mut accounts: HashMap<Uuid, i64> = HashMap::new();
+        for (_, user_id) in self.under_way.values() {
+            *accounts.entry(*user_id).or_default() += 1;
+        }
+        let known: Vec<Uuid> = self
+            .under_way
+            .values()
+            .map(|(delivery, _)| *delivery)
+            .chain(self.done.keys().copied())
+            .collect();
+        for file in deliveries::waiting_files(pool, &known, UPLOADS_PER_ACCOUNT).await? {
+            let account = accounts.entry(file.user_id).or_default();
+            if *account >= UPLOADS_PER_ACCOUNT {
+                continue;
+            }
+            if self.under_way.len() >= UPLOADS_IN_ALL {
+                break;
+            }
+            *account += 1;
+            let whose = (file.id, file.user_id);
+            let task = self
+                .tasks
+                .spawn(upload(pool.clone(), cipher.clone(), sender.clone(), file));
+            self.under_way.insert(task.id(), whose);
+        }
+        Ok(())
+    }
+
+    /// Keeps a file that went up, or counts the try that failed
+    async fn finished(
+        &mut self,
+        pool: &PgPool,
+        finished: Result<(task::Id, Result<S::Uploaded, SendFailure>), JoinError>,
+    ) {
+        let (task, outcome) = finished.unwrap_or_else(|error| {
+            tracing::error!(?error, "an upload ended early");
+            (error.id(), Err(SendFailure::Failed))
+        });
+        let Some((id, _)) = self.under_way.remove(&task) else {
+            return;
+        };
+        match outcome {
+            Ok(file) => {
+                self.done.insert(id, file);
+            }
+            Err(failure) => {
+                tracing::warn!(delivery = %id, ?failure, "a send's file didn't go up");
+                match deliveries::count_try(pool, id).await {
+                    Ok(Some((attempts, file_id))) => {
+                        settle(pool, id, attempts, &Err(failure), file_id).await;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::error!(delivery = %id, ?error, "couldn't count a failed upload");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lets go of files whose message is no longer waiting, as when its owner cancelled it
+    async fn forget_gone(&mut self, pool: &PgPool) {
+        if self.done.is_empty() {
+            return;
+        }
+        match deliveries::still_pending(pool, &self.done()).await {
+            Ok(pending) => self.done.retain(|id, _| pending.contains(id)),
+            Err(error) => tracing::warn!(?error, "couldn't check uploaded files"),
+        }
+    }
+}
+
+/// Takes a message's file to WhatsApp, read a part at a time
+async fn upload<S: Sender>(
+    pool: PgPool,
+    cipher: Cipher,
+    sender: S,
+    file: WaitingFile,
+) -> Result<S::Uploaded, SendFailure> {
+    let unreadable = |error: anyhow::Error| {
+        tracing::warn!(delivery = %file.id, "a send's file couldn't be read: {error:#}");
+        SendFailure::FileUnreadable
+    };
+    let stored = outgoing_files::find(&pool, file.file_id, file.user_id)
+        .await
+        .map_err(|error| unreadable(error.into()))?
+        .ok_or(SendFailure::FileGone)?;
+    let (kind, mime_type) = (stored.kind, stored.mime_type.clone());
+    let file_name = stored.file_name.clone();
+    let data = outgoing_files::bytes(&pool, &cipher, file.file_id, stored)
+        .map_err(unreadable)?
+        .ok_or(SendFailure::FileGone)?;
+    let outgoing = OutgoingFile {
+        kind,
+        mime_type,
+        file_name,
+        data,
+    };
+    sender.upload(file.user_id, outgoing).await
 }
 
 /// Queues everything due by `now` and moves each schedule on, in one transaction: a crash can't
@@ -395,7 +553,13 @@ pub(crate) async fn enqueue_due(
 }
 
 /// Sends one delivery and records how it went
-async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Claimed) {
+async fn deliver<S: Sender>(
+    pool: PgPool,
+    cipher: Cipher,
+    sender: S,
+    delivery: Claimed,
+    file: Option<S::Uploaded>,
+) {
     let Claimed {
         id,
         user_id,
@@ -410,27 +574,11 @@ async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Cl
         attempts,
         held_quote,
     } = delivery;
-    let file = match file_id {
-        Some(file_id) => match held_file(&pool, &cipher, file_id, user_id).await {
-            Ok(Some(file)) => Some(file),
-            Ok(None) => {
-                let gone = Err(SendFailure::FileGone);
-                if let Err(error) = record(&pool, id, attempts, &gone).await {
-                    tracing::error!(delivery = %id, ?error, "couldn't record a send's outcome");
-                }
-                return;
-            }
-            Err(error) => {
-                tracing::warn!(delivery = %id, "couldn't open a send's file: {error:#}");
-                let later = Err(SendFailure::Offline);
-                if let Err(error) = record(&pool, id, attempts, &later).await {
-                    tracing::error!(delivery = %id, ?error, "couldn't record a send's outcome");
-                }
-                return;
-            }
-        },
-        None => None,
-    };
+    if file_id.is_some() && file.is_none() {
+        let unread = Err(SendFailure::FileUnreadable);
+        settle(&pool, id, attempts, &unread, file_id).await;
+        return;
+    }
     let to = match (recipient_type, connection_id) {
         // An agent's rules name the number as stored, so its send may not reach another spelling
         (RecipientType::Contact, Some(_)) => Recipient::ExactNumber(recipient),
@@ -467,39 +615,29 @@ async fn deliver(pool: PgPool, cipher: Cipher, sender: impl Sender, delivery: Cl
     if let Err(failure) = &outcome {
         tracing::warn!(delivery = %id, %user_id, ?failure, attempts, "a send failed");
     }
-    if let Err(error) = record(&pool, id, attempts, &outcome).await {
+    settle(&pool, id, attempts, &outcome, file_id).await;
+}
+
+/// Records how a try went, and lets go of the message's file once no other try follows
+async fn settle(
+    pool: &PgPool,
+    id: Uuid,
+    attempts: i32,
+    outcome: &Result<(), SendFailure>,
+    file_id: Option<Uuid>,
+) {
+    if let Err(error) = record(pool, id, attempts, outcome).await {
         tracing::error!(delivery = %id, ?error, "couldn't record a send's outcome");
     }
-    let over = match &outcome {
+    let over = match outcome {
         Ok(()) => true,
         Err(failure) => retry_wait(failure, attempts).is_none(),
     };
     if let Some(file_id) = file_id.filter(|_| over)
-        && let Err(error) = outgoing_files::release(&pool, file_id).await
+        && let Err(error) = outgoing_files::release(pool, file_id).await
     {
         tracing::warn!(delivery = %id, ?error, "couldn't release a sent file");
     }
-}
-
-/// A send's file, opened; `None` once its data was released
-async fn held_file(
-    pool: &PgPool,
-    cipher: &Cipher,
-    file_id: Uuid,
-    user_id: Uuid,
-) -> anyhow::Result<Option<OutgoingFile>> {
-    let Some(stored) = outgoing_files::find(pool, file_id, user_id).await? else {
-        return Ok(None);
-    };
-    let Some(sealed) = stored.data else {
-        return Ok(None);
-    };
-    Ok(Some(OutgoingFile {
-        kind: stored.kind,
-        mime_type: stored.mime_type,
-        file_name: stored.file_name,
-        data: open_file(cipher, file_id, &sealed)?,
-    }))
 }
 
 async fn record(
@@ -534,6 +672,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use chrono::TimeZone;
+    use futures_util::StreamExt as _;
 
     use super::*;
     use crate::{
@@ -542,6 +681,7 @@ mod tests {
             grant::{Chat, ChatRule, Scope, SendLevel},
         },
         db::agent_connections,
+        whatsapp::media::FileData,
     };
 
     fn cipher() -> Cipher {
@@ -553,8 +693,11 @@ mod tests {
         sent: Arc<Mutex<Vec<(Uuid, String)>>>,
         /// Whether each send asked for its number exactly
         exact: Arc<Mutex<Vec<bool>>>,
-        /// The file each send carried
-        files: Arc<Mutex<Vec<Option<OutgoingFile>>>>,
+        /// The file each send carried, by name
+        files: Arc<Mutex<Vec<Option<String>>>>,
+        /// The bytes each upload read
+        uploaded: Arc<Mutex<Vec<Vec<u8>>>>,
+        upload_answers: Arc<Mutex<Vec<Result<(), SendFailure>>>>,
         /// The message and emoji of each reaction
         reactions: Arc<Mutex<Vec<(String, String)>>>,
         answers: Arc<Mutex<Vec<Result<(), SendFailure>>>>,
@@ -566,6 +709,8 @@ mod tests {
                 sent: Arc::default(),
                 exact: Arc::default(),
                 files: Arc::default(),
+                uploaded: Arc::default(),
+                upload_answers: Arc::default(),
                 reactions: Arc::default(),
                 answers: Arc::new(Mutex::new(answers)),
             }
@@ -573,6 +718,9 @@ mod tests {
     }
 
     impl Sender for FakeSender {
+        /// The file's name
+        type Uploaded = String;
+
         async fn ready(&self) {
             tokio::task::yield_now().await;
         }
@@ -584,7 +732,7 @@ mod tests {
             _body: String,
             _quote: Option<crate::whatsapp::supervisor::Quote>,
             _mentions: Vec<String>,
-            file: Option<OutgoingFile>,
+            file: Option<String>,
         ) -> Result<(), SendFailure> {
             tokio::task::yield_now().await;
             self.files.lock().unwrap().push(file);
@@ -604,6 +752,22 @@ mod tests {
             } else {
                 answers.remove(0)
             }
+        }
+
+        async fn upload(&self, _user_id: Uuid, file: OutgoingFile) -> Result<String, SendFailure> {
+            let mut bytes = Vec::new();
+            match file.data {
+                FileData::Whole(data) => bytes = data,
+                FileData::Parts { mut parts, .. } => {
+                    while let Some(part) = parts.next().await {
+                        bytes.extend(part.map_err(|_| SendFailure::FileUnreadable)?);
+                    }
+                }
+            }
+            self.uploaded.lock().unwrap().push(bytes);
+            let answer = self.upload_answers.lock().unwrap().pop();
+            answer.unwrap_or(Ok(()))?;
+            Ok(file.file_name.unwrap_or_default())
         }
 
         async fn react(
@@ -771,8 +935,38 @@ mod tests {
         .unwrap()
     }
 
+    /// Claims the one waiting delivery, as though its file were up already
     async fn claim_one(pool: &PgPool) -> Claimed {
-        deliveries::claim(pool, &[]).await.unwrap().pop().unwrap()
+        let files = sqlx::query_scalar!("SELECT id FROM deliveries WHERE file_id IS NOT NULL")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        let mut claimed = deliveries::claim(pool, &[], &files).await.unwrap();
+        claimed.pop().unwrap()
+    }
+
+    /// Sends a claimed delivery whose file, if it has one, went up first
+    async fn finish(pool: &PgPool, sender: FakeSender, claimed: Claimed) {
+        let file = match claimed.file_id {
+            Some(file_id) => {
+                let file = WaitingFile {
+                    id: claimed.id,
+                    user_id: claimed.user_id,
+                    file_id,
+                };
+                let up = upload(pool.clone(), cipher(), sender.clone(), file).await;
+                Some(up.unwrap())
+            }
+            None => None,
+        };
+        deliver(pool.clone(), cipher(), sender, claimed, file).await;
+    }
+
+    /// Runs every upload under way to its end
+    async fn all_up(uploads: &mut Uploads<FakeSender>, pool: &PgPool) {
+        while let Some(finished) = uploads.tasks.join_next_with_id().await {
+            uploads.finished(pool, finished).await;
+        }
     }
 
     #[sqlx::test]
@@ -952,19 +1146,23 @@ mod tests {
         queued(&pool, first).await;
         queued(&pool, second).await;
 
-        let claimed = deliveries::claim(&pool, &[]).await.unwrap();
+        let claimed = deliveries::claim(&pool, &[], &[]).await.unwrap();
         assert_eq!(claimed.len(), 2);
 
-        let claimed = deliveries::claim(&pool, &[first]).await.unwrap();
+        let claimed = deliveries::claim(&pool, &[first], &[]).await.unwrap();
         assert!(claimed.is_empty());
 
-        let claimed = deliveries::claim(&pool, &[]).await.unwrap();
+        let claimed = deliveries::claim(&pool, &[], &[]).await.unwrap();
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].user_id, first);
     }
 
     /// A queued delivery carrying a held file
     async fn queued_with_file(pool: &PgPool, owner: Uuid) -> (Uuid, Uuid) {
+        queued_with_bytes(pool, owner, false).await
+    }
+
+    async fn queued_with_bytes(pool: &PgPool, owner: Uuid, whole: bool) -> (Uuid, Uuid) {
         use crate::{
             db::outgoing_files::{self, NewFile},
             whatsapp::media::{FileKind, seal_file},
@@ -972,21 +1170,38 @@ mod tests {
 
         let delivery = queued(pool, owner).await;
         let file_id = Uuid::new_v4();
-        let sealed = seal_file(&cipher(), file_id, b"%PDF-1.7").unwrap();
         outgoing_files::save(
             pool,
             NewFile {
                 id: file_id,
                 user_id: owner,
+                connection_id: None,
                 kind: FileKind::Document,
                 mime_type: "application/pdf",
                 file_name: Some("March.pdf"),
                 size: 8,
-                sealed: &sealed,
+                link: None,
+                attached: true,
             },
         )
         .await
         .unwrap();
+        if whole {
+            let sealed = seal_file(&cipher(), file_id, b"%PDF-1.7").unwrap();
+            sqlx::query!(
+                "UPDATE outgoing_files SET data = $2, received = 8 WHERE id = $1",
+                file_id,
+                sealed,
+            )
+            .execute(pool)
+            .await
+            .unwrap();
+        } else {
+            let mut connection = pool.acquire().await.unwrap();
+            outgoing_files::save_whole(&mut connection, &cipher(), file_id, b"%PDF-1.7")
+                .await
+                .unwrap();
+        }
         deliveries::attach_file(pool, delivery, file_id)
             .await
             .unwrap();
@@ -995,7 +1210,10 @@ mod tests {
 
     async fn held(pool: &PgPool, file_id: Uuid) -> bool {
         sqlx::query_scalar!(
-            r#"SELECT data IS NOT NULL AS "held!" FROM outgoing_files WHERE id = $1"#,
+            r#"SELECT (data IS NOT NULL OR EXISTS (
+                   SELECT 1 FROM outgoing_file_parts p WHERE p.file_id = outgoing_files.id
+               )) AS "held!"
+               FROM outgoing_files WHERE id = $1"#,
             file_id
         )
         .fetch_one(pool)
@@ -1009,13 +1227,7 @@ mod tests {
         let (delivery, file_id) = queued_with_file(&pool, owner).await;
         // The first try finds WhatsApp offline, so the file is kept for the next
         let sender = FakeSender::answering(vec![Err(SendFailure::Offline)]);
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
         assert!(held(&pool, file_id).await);
         sqlx::query!(
             "UPDATE deliveries SET next_attempt_at = now() WHERE id = $1",
@@ -1024,18 +1236,11 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
 
         let files = sender.files.lock().unwrap().clone();
-        let file = files[1].as_ref().unwrap();
-        assert_eq!(file.data, b"%PDF-1.7");
-        assert_eq!(file.file_name.as_deref(), Some("March.pdf"));
+        assert_eq!(files[1].as_deref(), Some("March.pdf"));
+        assert_eq!(sender.uploaded.lock().unwrap()[1], b"%PDF-1.7");
         assert!(!held(&pool, file_id).await);
         let status: String =
             sqlx::query_scalar!("SELECT status FROM deliveries WHERE id = $1", delivery)
@@ -1049,28 +1254,20 @@ mod tests {
     async fn a_send_whose_file_was_let_go_fails_without_sending(pool: PgPool) {
         let owner = user(&pool).await;
         let (delivery, file_id) = queued_with_file(&pool, owner).await;
-        crate::db::outgoing_files::release(&pool, file_id)
-            .await
-            .unwrap();
+        outgoing_files::release(&pool, file_id).await.unwrap();
         let sender = FakeSender::answering(Vec::new());
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        let mut uploads = Uploads::new();
+        uploads.start(&pool, &cipher(), &sender).await.unwrap();
+        all_up(&mut uploads, &pool).await;
 
+        assert_eq!(uploads.done().len(), 0);
+        let failed = row(&pool, delivery).await;
+        assert_eq!(failed.status, "failed");
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("Its picture or file was no longer kept, so it wasn't sent")
+        );
         assert!(sender.sent.lock().unwrap().is_empty());
-        let row = sqlx::query!(
-            "SELECT status, error FROM deliveries WHERE id = $1",
-            delivery
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(row.status, "failed");
-        assert!(row.error.unwrap().contains("no longer kept"));
     }
 
     #[sqlx::test]
@@ -1079,13 +1276,7 @@ mod tests {
         let id = queued(&pool, owner).await;
         let sender = FakeSender::answering(vec![Ok(())]);
 
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
 
         assert_eq!(row(&pool, id).await.status, "sent");
         assert_eq!(
@@ -1118,13 +1309,7 @@ mod tests {
         .unwrap();
         let sender = FakeSender::answering(Vec::new());
 
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
 
         assert_eq!(row(&pool, id).await.status, "sent");
         assert!(sender.sent.lock().unwrap().is_empty());
@@ -1140,14 +1325,14 @@ mod tests {
         let id = queued(&pool, owner).await;
         let sender = FakeSender::answering(vec![Err(SendFailure::Offline)]);
 
-        deliver(pool.clone(), cipher(), sender, claim_one(&pool).await).await;
+        finish(&pool, sender, claim_one(&pool).await).await;
 
         let waiting = row(&pool, id).await;
         assert_eq!(waiting.status, "pending");
         assert_eq!(waiting.attempts, 1);
         assert!(waiting.waits);
         assert_eq!(waiting.error.as_deref(), Some("WhatsApp wasn't connected"));
-        assert!(deliveries::claim(&pool, &[]).await.unwrap().is_empty());
+        assert!(deliveries::claim(&pool, &[], &[]).await.unwrap().is_empty());
     }
 
     #[sqlx::test]
@@ -1160,7 +1345,7 @@ mod tests {
             .unwrap();
         let sender = FakeSender::answering(vec![Err(SendFailure::Offline)]);
 
-        deliver(pool.clone(), cipher(), sender, claim_one(&pool).await).await;
+        finish(&pool, sender, claim_one(&pool).await).await;
 
         assert_eq!(row(&pool, id).await.status, "failed");
     }
@@ -1171,7 +1356,7 @@ mod tests {
         let id = queued(&pool, owner).await;
         let sender = FakeSender::answering(vec![Err(SendFailure::Unconfirmed)]);
 
-        deliver(pool.clone(), cipher(), sender, claim_one(&pool).await).await;
+        finish(&pool, sender, claim_one(&pool).await).await;
 
         assert_eq!(row(&pool, id).await.status, "failed");
     }
@@ -1182,7 +1367,7 @@ mod tests {
         let id = queued(&pool, owner).await;
         let sender = FakeSender::answering(vec![Err(SendFailure::NotOnWhatsApp)]);
 
-        deliver(pool.clone(), cipher(), sender, claim_one(&pool).await).await;
+        finish(&pool, sender, claim_one(&pool).await).await;
 
         let failed = row(&pool, id).await;
         assert_eq!(failed.status, "failed");
@@ -1636,21 +1821,9 @@ mod tests {
         let connection = agent(&pool, owner, &full_access()).await;
         queued(&pool, owner).await;
         let sender = FakeSender::answering(vec![]);
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
         sent_by(&pool, owner, connection, 1).await;
-        deliver(
-            pool.clone(),
-            cipher(),
-            sender.clone(),
-            claim_one(&pool).await,
-        )
-        .await;
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
 
         assert_eq!(*sender.exact.lock().unwrap(), [false, true]);
     }
@@ -1708,5 +1881,142 @@ mod tests {
             contact.problem("000801700000001"),
             Some("must start with its country code, not with 0")
         );
+    }
+
+    #[sqlx::test]
+    async fn an_old_whole_sealed_row_still_sends(pool: PgPool) {
+        let owner = user(&pool).await;
+        let (_delivery, file_id) = queued_with_bytes(&pool, owner, true).await;
+        let sender = FakeSender::answering(vec![]);
+        finish(&pool, sender.clone(), claim_one(&pool).await).await;
+        assert_eq!(sender.uploaded.lock().unwrap()[0], b"%PDF-1.7");
+        assert!(!held(&pool, file_id).await);
+    }
+
+    #[sqlx::test]
+    async fn a_failed_upload_is_retried_then_fails_for_good(pool: PgPool) {
+        let owner = user(&pool).await;
+        let (delivery, file_id) = queued_with_file(&pool, owner).await;
+        let sender = FakeSender::answering(Vec::new());
+        *sender.upload_answers.lock().unwrap() =
+            vec![Err(SendFailure::Unreachable), Err(SendFailure::Offline)];
+        let mut uploads = Uploads::new();
+
+        uploads.start(&pool, &cipher(), &sender).await.unwrap();
+        all_up(&mut uploads, &pool).await;
+        let waiting = row(&pool, delivery).await;
+        assert_eq!(waiting.status, "pending");
+        assert_eq!(waiting.attempts, 1);
+        assert!(waiting.waits);
+        assert!(held(&pool, file_id).await);
+        // Not due yet, so nothing starts on it again
+        uploads.start(&pool, &cipher(), &sender).await.unwrap();
+        assert_eq!(uploads.under_way.len(), 0);
+
+        sqlx::query!(
+            "UPDATE deliveries SET attempts = 5, next_attempt_at = now() WHERE id = $1",
+            delivery
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        uploads.start(&pool, &cipher(), &sender).await.unwrap();
+        all_up(&mut uploads, &pool).await;
+        assert_eq!(row(&pool, delivery).await.status, "failed");
+        assert!(!held(&pool, file_id).await);
+        assert!(sender.sent.lock().unwrap().is_empty());
+    }
+
+    #[sqlx::test]
+    async fn an_old_file_sealed_whole_still_goes_up(pool: PgPool) {
+        let owner = user(&pool).await;
+        queued_with_bytes(&pool, owner, true).await;
+        let sender = FakeSender::answering(Vec::new());
+        let mut uploads = Uploads::new();
+        uploads.start(&pool, &cipher(), &sender).await.unwrap();
+        all_up(&mut uploads, &pool).await;
+        assert_eq!(uploads.done.values().next().unwrap(), "March.pdf");
+        assert_eq!(*sender.uploaded.lock().unwrap(), [b"%PDF-1.7".to_vec()]);
+    }
+
+    #[sqlx::test]
+    async fn one_account_takes_two_uploads_at_once_and_all_take_four(pool: PgPool) {
+        for _ in 0..3 {
+            let owner = user(&pool).await;
+            for _ in 0..3 {
+                queued_with_file(&pool, owner).await;
+            }
+        }
+        let sender = FakeSender::answering(Vec::new());
+        let mut uploads = Uploads::new();
+        uploads.start(&pool, &cipher(), &sender).await.unwrap();
+        assert_eq!(uploads.under_way.len(), 4);
+        let mut accounts: HashMap<Uuid, usize> = HashMap::new();
+        for (_, owner) in uploads.under_way.values() {
+            *accounts.entry(*owner).or_default() += 1;
+        }
+        assert!(accounts.values().all(|count| *count <= 2), "{accounts:?}");
+    }
+
+    async fn text_to(pool: &PgPool, owner: Uuid, recipient: &str) -> Uuid {
+        let new = NewDelivery {
+            reply_to: None,
+            mentions: &[],
+            user_id: owner,
+            scheduled_message_id: None,
+            connection_id: None,
+            recipient_type: RecipientType::Contact,
+            recipient,
+            recipient_name: None,
+            body: "after the file",
+            react_to: None,
+        };
+        deliveries::create(pool, new).await.unwrap()
+    }
+
+    #[sqlx::test]
+    async fn a_file_on_its_way_holds_back_only_its_own_chat(pool: PgPool) {
+        let owner = user(&pool).await;
+        let (file, _) = queued_with_file(&pool, owner).await;
+        let same_chat = text_to(&pool, owner, "15550001").await;
+        let other_chat = text_to(&pool, owner, "15550002").await;
+        let claim = async |uploaded: &[Uuid]| {
+            let claimed = deliveries::claim(&pool, &[], uploaded).await.unwrap();
+            let ids: Vec<Uuid> = claimed.iter().map(|delivery| delivery.id).collect();
+            ids
+        };
+
+        assert_eq!(claim(&[]).await, [other_chat]);
+        assert_eq!(claim(&[]).await, [] as [Uuid; 0]);
+        assert_eq!(claim(&[file]).await, [file]);
+        assert_eq!(claim(&[]).await, [same_chat]);
+    }
+
+    #[sqlx::test]
+    async fn the_scheduler_sends_a_file_and_the_messages_around_it(pool: PgPool) {
+        let owner = user(&pool).await;
+        queued_with_file(&pool, owner).await;
+        text_to(&pool, owner, "15550001").await;
+        text_to(&pool, owner, "15550002").await;
+        let sender = FakeSender::answering(Vec::new());
+        let scheduler = Scheduler::spawn(pool.clone(), cipher(), sender.clone(), true);
+        let mut tries = 0;
+        while sender.sent.lock().unwrap().len() < 3 && tries < 200 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            tries += 1;
+        }
+        scheduler.shutdown().await;
+
+        let sent = sender.sent.lock().unwrap().clone();
+        let numbers: Vec<&str> = sent.iter().map(|(_, number)| number.as_str()).collect();
+        assert_eq!(numbers.len(), 3, "{numbers:?}");
+        let files = sender.files.lock().unwrap().clone();
+        let to_the_file_s_chat: Vec<Option<&str>> = files
+            .iter()
+            .zip(&numbers)
+            .filter(|(_, number)| **number == "15550001")
+            .map(|(file, _)| file.as_deref())
+            .collect();
+        assert_eq!(to_the_file_s_chat, [Some("March.pdf"), None]);
     }
 }
