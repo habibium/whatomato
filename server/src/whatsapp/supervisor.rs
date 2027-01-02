@@ -37,6 +37,7 @@ use whatsapp_rust::{
 use super::{
     alerts,
     contacts::{self, Changes, Feed},
+    group_names::GroupNames,
     inbox::{Body, History, Inbox},
     media::OutgoingFile,
     pictures::{Image, Pictures},
@@ -70,6 +71,8 @@ const FIRST_RESTART_DELAY: Duration = Duration::from_secs(5);
 const MAX_RESTART_DELAY: Duration = Duration::from_mins(10);
 /// For listing groups, a test message, and waiting on a download
 const REQUEST_LIMIT: Duration = Duration::from_secs(30);
+/// A message waits this long at most for its group's name, and goes without it after that
+const NAME_LIMIT: Duration = Duration::from_secs(3);
 const TEST_MESSAGE: &str = "Whatomato test: your WhatsApp is linked. You can delete this.";
 /// Upstream's `manual_presence` example found a daily window this long clears the stale activity and
 /// expiry warning a never-online device shows on the phone; it's empirical, not a WhatsApp rule
@@ -155,6 +158,19 @@ pub struct Group {
     pub name: String,
 }
 
+async fn list_groups(client: &Client) -> anyhow::Result<Vec<Group>> {
+    let groups = timeout(REQUEST_LIMIT, client.groups().list_participating())
+        .await
+        .map_err(|_| anyhow!("WhatsApp didn't answer in time"))??;
+    Ok(groups
+        .into_iter()
+        .map(|group| Group {
+            id: group.id.to_string(),
+            name: group.subject.unwrap_or_default(),
+        })
+        .collect())
+}
+
 /// Why an account in `status` can't send, if it's for the user to fix
 #[must_use]
 pub const fn failure_for_status(status: &Status) -> Option<SendFailure> {
@@ -181,6 +197,7 @@ enum Command {
     Change(Event, oneshot::Sender<Result<(), CommandError>>),
     Unlink(oneshot::Sender<Result<bool, CommandError>>),
     Groups(oneshot::Sender<Result<Vec<Group>, CommandError>>),
+    GroupName(String, oneshot::Sender<Option<String>>),
     Picture(Jid, oneshot::Sender<Option<Image>>),
     SendTestMessage(oneshot::Sender<Result<(), CommandError>>),
     Download(
@@ -249,6 +266,12 @@ impl Handle {
     /// [`CommandError::NotConnected`] unless connected; `Failed` if WhatsApp doesn't answer.
     pub async fn groups(&self) -> Result<Vec<Group>, CommandError> {
         self.ask(Command::Groups).await?
+    }
+
+    /// What the group `id` is called now, if WhatsApp is connected and says so soon enough
+    pub async fn group_name(&self, id: &str) -> Option<String> {
+        let asked = self.ask(|reply| Command::GroupName(id.to_owned(), reply));
+        timeout(NAME_LIMIT, asked).await.ok()?.ok().flatten()
     }
 
     /// A received picture or file, fetched from WhatsApp. One WhatsApp no longer has is asked of
@@ -373,6 +396,7 @@ pub fn spawn(
             context,
             contacts,
             pictures: Arc::new(Pictures::new()),
+            group_names: Arc::default(),
             user_id,
             account_id,
             status: status_tx,
@@ -402,6 +426,7 @@ struct Supervisor {
     context: Context,
     contacts: Changes,
     pictures: Arc<Pictures>,
+    group_names: Arc<GroupNames>,
     user_id: Uuid,
     /// `None` until the first link, and again once an unlink deletes the row
     account_id: Option<Uuid>,
@@ -485,6 +510,7 @@ impl Supervisor {
                     let _ = reply.send(self.handle(Event::Unlink).await);
                 }
                 Wake::Command(Command::Groups(reply)) => self.groups(reply),
+                Wake::Command(Command::GroupName(id, reply)) => self.group_name(id, reply),
                 Wake::Command(Command::Picture(jid, reply)) => self.picture(jid, reply),
                 Wake::Command(Command::SendTestMessage(reply)) => self.send_test_message(reply),
                 Wake::Command(Command::Download(download, reply)) => {
@@ -622,6 +648,8 @@ impl Supervisor {
                 Effect::SaveStopped(reason) => self.save_stop(&reason).await,
                 Effect::Forget => {
                     self.pictures.clear();
+                    // A new one, since a lookup still running would fill the old one again
+                    self.group_names = Arc::default();
                     if let Some(account_id) = self.account_id.take() {
                         let deleted =
                             whatsapp_accounts::delete(&self.context.pool, account_id).await;
@@ -1008,21 +1036,24 @@ impl Supervisor {
             }
         };
         tokio::spawn(async move {
-            let listed = timeout(REQUEST_LIMIT, client.groups().list_participating()).await;
-            let groups = match listed {
-                Ok(Ok(groups)) => Ok(groups
-                    .into_iter()
-                    .map(|group| Group {
-                        id: group.id.to_string(),
-                        name: group.subject.unwrap_or_default(),
-                    })
-                    .collect()),
-                Ok(Err(error)) => Err(CommandError::Failed(error.into())),
-                Err(_) => Err(CommandError::Failed(anyhow!(
-                    "WhatsApp didn't answer in time"
-                ))),
+            let _ = reply.send(list_groups(&client).await.map_err(CommandError::Failed));
+        });
+    }
+
+    fn group_name(&self, id: String, reply: oneshot::Sender<Option<String>>) {
+        let Ok(client) = self.connected_client() else {
+            let _ = reply.send(None);
+            return;
+        };
+        let names = Arc::clone(&self.group_names);
+        tokio::spawn(async move {
+            let list = async {
+                list_groups(&client)
+                    .await
+                    .inspect_err(|error| tracing::warn!("couldn't list WhatsApp groups: {error:#}"))
+                    .ok()
             };
-            let _ = reply.send(groups);
+            let _ = reply.send(names.find(&id, list).await);
         });
     }
 

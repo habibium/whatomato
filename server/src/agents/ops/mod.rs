@@ -558,7 +558,7 @@ fn whatsapp_ready(state: &AppState, user_id: Uuid) -> Result<(), OpError> {
 struct ChatFacts {
     /// A contact in the saved address book
     saved: bool,
-    /// The rule's label, else the name saved on the phone
+    /// The rule's label, else the name saved on the phone or the group's own
     name: Option<String>,
 }
 
@@ -584,13 +584,27 @@ async fn chat_facts(
             .display()
             .map(str::to_owned)
     });
+    let group_name = match chat.recipient_type {
+        RecipientType::Group if rule_name.is_none() => group_name(state, caller, chat).await,
+        _ => None,
+    };
     let name = rule_name
         .or(saved_name)
+        .or(group_name)
         .map(|name| name.chars().take(NAME_MAX).collect());
     Ok(ChatFacts {
         saved: saved.is_some(),
         name,
     })
+}
+
+async fn group_name(state: &AppState, caller: &Caller, chat: ChatRef<'_>) -> Option<String> {
+    let user_id = caller.user_id();
+    if !matches!(state.whatsapp.status(user_id), Status::Connected { .. }) {
+        return None;
+    }
+    let handle = state.whatsapp.handle(user_id);
+    handle.group_name(chat.recipient).await
 }
 
 /// `path` under the app's URL
