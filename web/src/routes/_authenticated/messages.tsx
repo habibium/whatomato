@@ -303,7 +303,7 @@ const EMPTY_VIEW: Record<View, string> = {
 }
 
 function Summary({ messages }: { messages: ScheduledMessage[] | undefined }) {
-  const recipientLabel = useRecipientLabel()
+  const recipientLabel = useRecipientLabel(messages ?? [])
   if (!messages) return null
   const due = messages
     .filter((message) => message.next_run_at)
@@ -340,7 +340,7 @@ function MessageTable({
   onDelete,
 }: MessageTableProps) {
   const isNarrow = useMediaQuery('(max-width: 1099px)')
-  const recipientLabel = useRecipientLabel()
+  const recipientLabel = useRecipientLabel(messages)
 
   const enabled: TableColumn<ScheduledMessage> = {
     key: 'enabled',

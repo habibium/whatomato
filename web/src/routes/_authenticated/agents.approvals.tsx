@@ -151,7 +151,7 @@ function EarlierApprovalsPage() {
 }
 
 function EarlierRow({ approval }: { approval: AgentApproval }) {
-  const who = useRecipientLabel()({
+  const who = useRecipientLabel([approval])({
     recipient_type: approval.recipient_type,
     recipient: approval.recipient,
     recipient_name: approval.recipient_name,

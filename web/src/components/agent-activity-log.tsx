@@ -79,15 +79,16 @@ function ActivityRow({
   item: AgentActivity
   showsConnection: boolean
 }) {
-  const recipientLabel = useRecipientLabel()
-  const chat =
+  const to =
     item.recipient_type && item.recipient
-      ? recipientLabel({
+      ? {
           recipient_type: item.recipient_type,
           recipient: item.recipient,
           recipient_name: item.recipient_name,
-        })
+        }
       : null
+  const recipientLabel = useRecipientLabel(to ? [to] : [])
+  const chat = to ? recipientLabel(to) : null
   const dot = OUTCOME_DOTS[item.outcome]
   const detail = [
     showsConnection

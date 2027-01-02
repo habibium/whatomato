@@ -187,7 +187,7 @@ function DeliveryLog({ deliveries }: { deliveries: Delivery[] }) {
 }
 
 function DeliveryRow({ delivery }: { delivery: Delivery }) {
-  const name = useRecipientLabel()(delivery)
+  const name = useRecipientLabel([delivery])(delivery)
   const pictureID = useRecipientPictureID()(delivery)
   const isFailed = delivery.status === 'failed'
   return (

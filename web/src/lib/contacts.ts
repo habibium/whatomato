@@ -5,7 +5,12 @@ import type { components } from '@/api/schema'
 
 import { api } from '@/api/client'
 import type { ScheduledMessage } from '@/lib/scheduler'
-import { ApiError, formatPhoneNumber, statusQuery } from '@/lib/whatsapp'
+import {
+  ApiError,
+  formatPhoneNumber,
+  groupsQuery,
+  statusQuery,
+} from '@/lib/whatsapp'
 
 export type Contact = components['schemas']['ContactResponse']
 export type ContactBook = components['schemas']['ContactBook']
@@ -15,6 +20,8 @@ const IMPORT_POLL_MS = 3_000
 // The server keeps a found picture for hours; one it couldn't get may come once WhatsApp connects
 const PICTURE_FRESH_MS = 60 * 60_000
 const NO_PICTURE_FRESH_MS = 5 * 60_000
+// Listing groups asks WhatsApp itself, so a label settles for an older list than a picker does
+const GROUP_NAMES_FRESH_MS = 10 * 60_000
 const collator = new Intl.Collator(undefined, { sensitivity: 'base' })
 
 export const contactsQuery = queryOptions({
@@ -87,17 +94,28 @@ type Recipient = Pick<
 >
 
 /**
- * What to call a recipient: the name on the phone now, else the one saved with the message, else the
- * number. A rename on the phone shows everywhere at once.
+ * What to call a recipient: the name on the phone or the group's own now, else the one saved with
+ * the message, else the number. Groups are only looked up when `recipients` holds one.
  */
-export function useRecipientLabel() {
+export function useRecipientLabel(
+  recipients: readonly Pick<Recipient, 'recipient_type'>[],
+) {
   const { byNumber } = useContactBook()
+  const isConnected = useQuery(statusQuery).data?.status.status === 'connected'
+  const { data: groups } = useQuery({
+    ...groupsQuery,
+    staleTime: GROUP_NAMES_FRESH_MS,
+    // Without a running link the server answers 409
+    enabled:
+      isConnected &&
+      recipients.some(({ recipient_type }) => recipient_type === 'group'),
+  })
   return (recipient: Recipient) => {
-    const contact =
+    const current =
       recipient.recipient_type === 'contact'
         ? byNumber.get(recipient.recipient)
-        : undefined
-    if (contact) return contact.name
+        : groups?.find((group) => group.id === recipient.recipient)
+    if (current?.name) return current.name
     if (recipient.recipient_name) return recipient.recipient_name
     return recipient.recipient_type === 'contact'
       ? formatPhoneNumber(recipient.recipient)

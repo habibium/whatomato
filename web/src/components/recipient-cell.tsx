@@ -32,7 +32,7 @@ export function RecipientCell({
   isMuted = false,
 }: RecipientCellProps) {
   const { book, byNumber } = useContactBook()
-  const name = useRecipientLabel()({
+  const name = useRecipientLabel([{ recipient_type }])({
     recipient_type,
     recipient,
     recipient_name: recipient_name ?? null,
