@@ -7,7 +7,7 @@ use std::{
 use axum::{
     Extension, Router,
     extract::Request,
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
 };
@@ -180,7 +180,8 @@ fn logged_path(path: &str) -> &str {
     }
 }
 
-/// The web app's pages: every path that isn't a file gets `index.html`
+/// The web app's pages: every path that isn't a file gets `index.html`, with a 404 when the app has no
+/// page there
 fn web_pages(web_dir: &Path) -> Router {
     let index = ServeFile::new(web_dir.join("index.html"))
         .precompressed_br()
@@ -192,6 +193,7 @@ fn web_pages(web_dir: &Path) -> Router {
     Router::new()
         .fallback_service(web)
         .layer(middleware::from_fn(bare_root))
+        .layer(middleware::from_fn(app_page))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-cache"),
@@ -214,6 +216,40 @@ async fn bare_root(request: Request, next: Next) -> Response {
         return Redirect::to("/").into_response();
     }
     next.run(request).await
+}
+
+/// Keeps the app's pages out of search engines: they're empty until the app runs. Files stay open to
+/// them, since the hosted instance's home page shows the favicon from here.
+async fn app_page(request: Request, next: Next) -> Response {
+    let found = is_app_page(request.uri().path());
+    let mut response = next.run(request).await;
+    let html = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/html"));
+    if html {
+        response
+            .headers_mut()
+            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+        if !found {
+            *response.status_mut() = StatusCode::NOT_FOUND;
+        }
+    }
+    response
+}
+
+/// The routes in `web/src/routes`
+fn is_app_page(path: &str) -> bool {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    match path {
+        "" | "/index.html" | "/agents" | "/contacts" | "/device" | "/forgot-password"
+        | "/history" | "/messages" | "/reset-password" | "/settings" | "/signin" | "/signup"
+        | "/templates" | "/verify-email" | "/whatsapp" => true,
+        _ => ["/agents/", "/contacts/"]
+            .iter()
+            .filter_map(|parent| path.strip_prefix(parent))
+            .any(|page| !page.is_empty() && !page.contains('/')),
+    }
 }
 
 fn compression() -> CompressionLayer<impl Predicate> {
@@ -298,7 +334,7 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use super::bare_root;
+    use super::{app_page, bare_root, is_app_page};
 
     async fn get(uri: &str) -> (StatusCode, Option<String>) {
         let app = Router::new()
@@ -324,5 +360,49 @@ mod tests {
         assert_eq!(get("/?").await, (StatusCode::SEE_OTHER, Some("/".into())));
         assert_eq!(get("/").await, (StatusCode::OK, None));
         assert_eq!(get("/verify-email?token=t").await, (StatusCode::OK, None));
+    }
+
+    async fn page(uri: &str, content_type: &'static str) -> (StatusCode, bool) {
+        let app = Router::new()
+            .fallback(move || async move { ([(header::CONTENT_TYPE, content_type)], "page") })
+            .layer(middleware::from_fn(app_page));
+        let response = app
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let noindex = response.headers().contains_key("x-robots-tag");
+        (response.status(), noindex)
+    }
+
+    #[tokio::test]
+    async fn only_the_apps_own_pages_are_found_and_none_are_indexed() {
+        for uri in ["/", "/signin", "/agents/?approval=1", "/contacts/42"] {
+            assert_eq!(page(uri, "text/html").await, (StatusCode::OK, true));
+        }
+        for uri in ["/pricing", "/llms.txt", "/agents/a/b", "/signin/x"] {
+            assert_eq!(page(uri, "text/html").await, (StatusCode::NOT_FOUND, true));
+        }
+        assert_eq!(
+            page("/favicon-32.png", "image/png").await,
+            (StatusCode::OK, false)
+        );
+    }
+
+    #[test]
+    fn every_route_of_the_web_app_is_found() {
+        let tree = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/routeTree.gen.ts");
+        let tree = std::fs::read_to_string(tree).unwrap();
+        let routes: Vec<_> = tree
+            .split_once("interface FileRoutesByFullPath {")
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .unwrap()
+            .0
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix('\'')?.split('\'').next())
+            .collect();
+        assert!(routes.contains(&"/signin"));
+        for route in routes {
+            assert!(is_app_page(route), "{route} is missing from is_app_page");
+        }
     }
 }
