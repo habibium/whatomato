@@ -23,7 +23,7 @@ Names are case-sensitive: `{{First_Name}}` isn't a variable. Spaces inside the b
 
 ### Names
 
-- `{{name}}` is the contact's full name as saved on your phone, looked up when the message is queued. For a number that isn't saved, it's the name kept with the message. For a group, it's the group's name as it was when you picked it.
+- `{{name}}` is the contact's full name as saved on your phone, looked up when the message is queued. For a number that isn't saved, it's the name kept with the message. For a group, it's the group's name as it was when you picked it or an agent wrote to it. It can be empty when WhatsApp didn't give an agent the name in time.
 - `{{first_name}}` is the contact's first name as saved on your phone, or failing that the first word of `{{name}}`. **It is always empty for a group.**
 
 ### Dates and times
